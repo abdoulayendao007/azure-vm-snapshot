@@ -9,6 +9,8 @@
         The message language is set from Ui.Language before validation.
     .PARAMETER ConfigPath
         Path of a .psd1 file in the same format as Config\settings.psd1.
+        When omitted, the file is found by Resolve-SnapshotConfigPath
+        (SNAPSHOTVM_CONFIG, then Documents\SnapshotVM\settings.psd1).
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -20,16 +22,18 @@
     $config = Copy-ConfigValue -Value (Import-PowerShellDataFile -LiteralPath $defaultPath)
     $unknownKeys = New-Object -TypeName 'System.Collections.Generic.List[string]'
 
+    # Default language until the user file is read, for the errors raised before that
+    Set-SnapshotLanguage -Language $config.Ui.Language
+    $ConfigPath = Resolve-SnapshotConfigPath -ConfigPath $ConfigPath
+
     if ($ConfigPath) {
         if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
-            Set-SnapshotLanguage -Language $config.Ui.Language
             throw (Get-SnapshotMessage 'ConfigNotFound' $ConfigPath)
         }
         try {
             $userConfig = Import-PowerShellDataFile -LiteralPath $ConfigPath -ErrorAction Stop
         }
         catch {
-            Set-SnapshotLanguage -Language $config.Ui.Language
             throw (Get-SnapshotMessage 'ConfigUnreadable' $ConfigPath $_.Exception.Message)
         }
         $config = Merge-SnapshotConfig -Base $config -Override $userConfig -Path '' -UnknownKeys $unknownKeys

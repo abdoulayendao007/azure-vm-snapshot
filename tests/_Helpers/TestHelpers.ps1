@@ -19,6 +19,20 @@ function New-Utf8BomFile {
     [IO.File]::WriteAllText($Path, $Content, (New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $true))
 }
 
+function Assert-StrictTagTable {
+    # Fails like the Az module when -Tag is not a plain Hashtable of real strings (pitfalls 1 and 2)
+    param([Parameter(Mandatory = $true)][AllowNull()]$Tag)
+
+    if (-not ('StrictTagCheck' -as [type])) {
+        Add-Type -Path (Join-Path -Path $PSScriptRoot -ChildPath 'StrictTagCheck.cs')
+    }
+    if ($null -eq $Tag -or $Tag.GetType() -ne [System.Collections.Hashtable]) {
+        $typeName = if ($null -eq $Tag) { 'null' } else { $Tag.GetType().FullName }
+        throw "Cannot convert the value of type '$typeName' to type 'System.Collections.Hashtable'."
+    }
+    $null = [StrictTagCheck]::Check($Tag)
+}
+
 function Get-RepoFile {
     # Tracked files plus untracked files that are not ignored: what a commit could contain
     $root = Get-RepoRoot

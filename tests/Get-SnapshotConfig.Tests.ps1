@@ -30,6 +30,11 @@ BeforeAll {
     Import-SnapshotModule
     Mock -CommandName Get-UICulture -ModuleName SnapshotVM -MockWith { [cultureinfo]'en-US' }
 
+    # Hermetic: never read a configuration from the real environment of the machine
+    $script:SavedConfigVariable = $env:SNAPSHOTVM_CONFIG
+    $env:SNAPSHOTVM_CONFIG = $null
+    Mock -CommandName Get-DocumentsFolder -ModuleName SnapshotVM -MockWith { $null }
+
     function Get-TestConfig {
         param([string]$Content)
         $path = Join-Path -Path $TestDrive -ChildPath ('settings-{0}.psd1' -f [guid]::NewGuid())
@@ -39,6 +44,10 @@ BeforeAll {
             Get-SnapshotConfig -ConfigPath $ConfigPath
         }
     }
+}
+
+AfterAll {
+    $env:SNAPSHOTVM_CONFIG = $script:SavedConfigVariable
 }
 
 Describe 'Get-SnapshotConfig' {

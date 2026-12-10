@@ -1,0 +1,144 @@
+﻿function Resolve-SnapshotTags {
+    <#
+    .SYNOPSIS
+        Computes the snapshot tags from Tags.Rules.
+    .DESCRIPTION
+        Sources: Vm (tag read on the VM, case ignored), Fixed, Prompt, Computed.
+        When a VM tag is missing or blank, IfMissing decides: Skip (default), Default, Computed or Prompt.
+        Prompt values come, in order, from -PromptValues, the session cache (AskOncePerSession),
+        -PromptCallback, then the rule default. A required value still missing is listed in Missing.
+        Other VM tags are copied only when Tags.CopyAllVmTags is $true, and the rules win.
+        Every value is a real [string] and Tags is a plain [hashtable], as New-AzSnapshotConfig requires.
+    .PARAMETER Vm
+        VM record: Name, ResourceGroup, SubscriptionName, Location, Tags.
+    .PARAMETER PromptCallback
+        Script block called with (Name, Default) that returns the value typed by the user.
+    .OUTPUTS
+        [pscustomobject] with Tags ([hashtable]) and Missing ([string[]]).
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory = $true)][pscustomobject]$Vm,
+        [Parameter(Mandatory = $true)][hashtable]$Config,
+        [Parameter(Mandatory = $true)][datetime]$Date,
+        [hashtable]$PromptValues = @{},
+        [scriptblock]$PromptCallback
+    )
+
+    if ($null -eq $script:PromptCache) { $script:PromptCache = @{} }
+
+    # Case-insensitive copy of the VM tags, without blank values
+    $vmTags = @{}
+    if ($null -ne $Vm.Tags) {
+        foreach ($key in @($Vm.Tags.Keys)) {
+            $value = [string]$Vm.Tags[$key]
+            if (-not [string]::IsNullOrWhiteSpace($value)) { $vmTags[[string]$key] = $value }
+        }
+    }
+
+    $tags = @{}
+    if ($Config.Tags.CopyAllVmTags) {
+        foreach ($key in $vmTags.Keys) { $tags[$key] = $vmTags[$key] }
+    }
+
+    $missing = New-Object -TypeName 'System.Collections.Generic.List[string]'
+    foreach ($rule in @($Config.Tags.Rules)) {
+        $name = [string]$rule.Name
+        $value = $null
+        $required = $false
+
+        switch ($rule.Source) {
+            'Fixed' { $value = $rule.Value }
+            'Computed' { $value = Get-ComputedTagValue -Rule $rule -Vm $Vm -Config $Config -Date $Date }
+            'Prompt' {
+                $required = ($null -eq $rule.Required) -or $rule.Required
+                $value = Get-PromptedTagValue -Rule $rule -PromptValues $PromptValues -PromptCallback $PromptCallback
+            }
+            'Vm' {
+                $vmTagName = if ($rule.VmTag) { [string]$rule.VmTag } else { $name }
+                if ($vmTags.ContainsKey($vmTagName)) { $value = $vmTags[$vmTagName] }
+                else {
+                    switch ($rule.IfMissing) {
+                        'Default' { $value = $rule.Default }
+                        'Computed' { $value = Get-ComputedTagValue -Rule $rule -Vm $Vm -Config $Config -Date $Date }
+                        'Prompt' {
+                            $required = $true
+                            $value = Get-PromptedTagValue -Rule $rule -PromptValues $PromptValues -PromptCallback $PromptCallback
+                        }
+                    }
+                }
+            }
+        }
+
+        if ([string]::IsNullOrWhiteSpace([string]$value)) {
+            if ($required) { $missing.Add($name) }
+            continue
+        }
+
+        # Remove first, so that the rule also sets the spelling of the tag name
+        $tags.Remove($name)
+        $tags[$name] = [string]$value
+    }
+
+    return [pscustomobject]@{
+        Tags    = $tags
+        Missing = [string[]]$missing.ToArray()
+    }
+}
+
+function Get-ComputedTagValue {
+    param($Rule, [pscustomobject]$Vm, [hashtable]$Config, [datetime]$Date)
+
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    $value = switch ($Rule.Value) {
+        'Today' { $Date.ToString($Config.Snapshot.DateFormat, $culture) }
+        'Expiry' { $Date.AddDays($Config.Snapshot.RetentionDays).ToString($Config.Snapshot.DateFormat, $culture) }
+        'Environment' {
+            $environment = Get-VmEnvironment -VmName $Vm.Name -Config $Config
+            if ($null -eq $environment) { [string]$Config.Environment.Default } else { $environment }
+        }
+        'Location' { [string]$Vm.Location }
+        'VmName' { [string]$Vm.Name }
+        'ResourceGroup' { [string]$Vm.ResourceGroup }
+        'SubscriptionName' { [string]$Vm.SubscriptionName }
+    }
+    if ($Rule.Format -and -not [string]::IsNullOrEmpty($value)) { $value = $Rule.Format -f $value }
+    return [string]$value
+}
+
+function Get-PromptedTagValue {
+    param($Rule, [hashtable]$PromptValues, [scriptblock]$PromptCallback)
+
+    $name = [string]$Rule.Name
+    $value = $null
+
+    if ($PromptValues.ContainsKey($name) -and -not [string]::IsNullOrWhiteSpace([string]$PromptValues[$name])) {
+        $value = [string]$PromptValues[$name]
+    }
+    elseif ($Rule.AskOncePerSession -and $script:PromptCache.ContainsKey($name)) {
+        return $script:PromptCache[$name]
+    }
+    elseif ($PromptCallback) {
+        $value = [string](& $PromptCallback $name ([string]$Rule.Default))
+    }
+
+    if ([string]::IsNullOrWhiteSpace($value)) {
+        if ([string]::IsNullOrWhiteSpace([string]$Rule.Default)) { return $null }
+        return [string]$Rule.Default
+    }
+
+    $value = $value.Trim()
+    if ($Rule.AskOncePerSession) { $script:PromptCache[$name] = $value }
+    return $value
+}
+
+function Clear-SnapshotPromptCache {
+    <#
+    .SYNOPSIS
+        Forgets the values remembered for AskOncePerSession rules.
+    #>
+    [CmdletBinding()]
+    param()
+    $script:PromptCache = @{}
+}

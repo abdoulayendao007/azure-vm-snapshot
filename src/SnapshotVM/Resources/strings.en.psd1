@@ -1,6 +1,7 @@
 ﻿# English messages. Placeholders use the -f syntax: {0}, {1}. Literal braces are doubled: {{ }}.
 @{
     ConfigNotFound          = "Configuration file not found: '{0}'."
+    ConfigEnvNotFound       = "The file named by the SNAPSHOTVM_CONFIG environment variable was not found: '{0}'."
     ConfigUnreadable        = "Configuration file '{0}' cannot be read: {1}"
     ConfigInvalid           = "Invalid configuration:"
     ConfigUnknownKey        = "Unknown setting '{0}' (check the spelling)."
@@ -22,6 +23,8 @@
     ConfigRuleNeedsDefault  = "Tag '{0}': 'Default' is required with IfMissing = Default."
     ConfigTagName           = "Tag name '{0}' is not valid: 1 to 512 characters, without < > % & \ ? /."
     ConfigTagValueLength    = "Tag '{0}': the value of '{1}' is longer than 256 characters."
+    NameNoRoom              = "No room is left for the disk name in a snapshot name of 80 characters at most (Snapshot.NameFormat '{0}', VM '{1}'). Shorten Snapshot.NameFormat."
+    NameAllTaken            = "These snapshot names already exist: {0}. Try again in a minute."
     TypeBoolean             = '$true or $false'
     TypeInteger             = "a whole number"
     TypeString              = "text"

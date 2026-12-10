@@ -1,6 +1,7 @@
 ﻿# Messages en français. Paramètres au format -f : {0}, {1}. Accolades littérales doublées : {{ }}.
 @{
     ConfigNotFound          = "Fichier de configuration introuvable : '{0}'."
+    ConfigEnvNotFound       = "Le fichier indiqué par la variable d'environnement SNAPSHOTVM_CONFIG est introuvable : '{0}'."
     ConfigUnreadable        = "Impossible de lire le fichier de configuration '{0}' : {1}"
     ConfigInvalid           = "Configuration invalide :"
     ConfigUnknownKey        = "Paramètre inconnu '{0}' (vérifiez l'orthographe)."
@@ -22,6 +23,8 @@
     ConfigRuleNeedsDefault  = "Tag '{0}' : 'Default' est obligatoire avec IfMissing = Default."
     ConfigTagName           = "Nom de tag '{0}' invalide : 1 à 512 caractères, sans < > % & \ ? /."
     ConfigTagValueLength    = "Tag '{0}' : la valeur de '{1}' dépasse 256 caractères."
+    NameNoRoom              = "Il ne reste aucune place pour le nom du disque dans un nom de snapshot de 80 caractères maximum (Snapshot.NameFormat '{0}', VM '{1}'). Raccourcissez Snapshot.NameFormat."
+    NameAllTaken            = "Ces noms de snapshot existent déjà : {0}. Réessayez dans une minute."
     TypeBoolean             = '$true ou $false'
     TypeInteger             = "un nombre entier"
     TypeString              = "un texte"
