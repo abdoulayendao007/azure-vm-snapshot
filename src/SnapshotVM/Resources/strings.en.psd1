@@ -45,6 +45,8 @@
     VmNotFound              = "No VM named '{0}' in the subscriptions this account can see."
     VmAmbiguous             = "Several VMs are named '{0}': {1}. Add -SubscriptionId or -ResourceGroupName."
     TagsMissing             = "Missing tag values: {0}. Give them with -Tag @{{ {1} = '...' }}."
+    VmTagsHeader            = "Tags copied from the VM:"
+    PromptRemoveTags        = "Numbers of the tags to remove, separated by spaces (Enter keeps them all)"
     PlanHeader              = "VM {0} (resource group {1}, subscription {2}): {3} disk(s), snapshots in '{4}'."
     PlanTags                = "Tags: {0}"
     ConfirmCaption          = "Snapshot of the VM {0}"
@@ -58,5 +60,6 @@
     TypeInteger             = "a whole number"
     TypeString              = "text"
     TypeTable               = "a table @{{ }}"
+    TypeNameList            = "a tag name or a list of tag names @( 'Name1', 'Name2' )"
     TypeRuleList            = "a list of rules @( @{{ ... }} )"
 }

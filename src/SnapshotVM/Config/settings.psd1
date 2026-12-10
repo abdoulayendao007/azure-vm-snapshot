@@ -19,12 +19,13 @@
     }
 
     Tags = @{
-        CopyAllVmTags = $false               # $true copies every VM tag first, then applies the rules
+        CopyAllVmTags = $true                # copies every VM tag first (they can be removed before creation), then applies the rules
+        ExcludeVmTags = @()                  # VM tags never copied, wildcards allowed, for example @('AutoShutdown', 'Schedule*')
         Rules = @(
             # Source    : Vm | Fixed | Prompt | Computed
             # IfMissing : Prompt | Default | Computed | Skip (Source = Vm only)
-            # Computed  : Today | Expiry | Environment | Location | VmName | ResourceGroup | SubscriptionName
-            @{ Name = 'CreatedBy'; Source = 'Prompt';   Default = ''; AskOncePerSession = $true }
+            # Computed  : Today | Expiry | Account | Environment | Location | VmName | ResourceGroup | SubscriptionName
+            @{ Name = 'CreatedBy'; Source = 'Computed'; Value = 'Account' }    # the connected Azure account
             @{ Name = 'CreatedOn'; Source = 'Computed'; Value = 'Today' }
             @{ Name = 'ExpiresOn'; Source = 'Computed'; Value = 'Expiry' }
         )

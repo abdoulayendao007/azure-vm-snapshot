@@ -22,6 +22,8 @@
         @{ Case = 'regex without capture group';  Expect = 'capture group';          Content = "@{ Environment = @{ Enabled = `$true; Pattern = '-prod' } }" }
         @{ Case = 'unknown UI language';          Expect = 'Ui.Language';            Content = "@{ Ui = @{ Language = 'de' } }" }
         @{ Case = 'unknown CSV delimiter';        Expect = 'Report.Delimiter';       Content = "@{ Report = @{ Delimiter = '|' } }" }
+        @{ Case = 'ExcludeVmTags as a number';    Expect = 'Tags.ExcludeVmTags';     Content = '@{ Tags = @{ ExcludeVmTags = 5 } }' }
+        @{ Case = 'ExcludeVmTags with a blank';   Expect = 'Tags.ExcludeVmTags';     Content = "@{ Tags = @{ ExcludeVmTags = @('Auto*', ' ') } }" }
     )
 }
 
@@ -58,8 +60,12 @@ Describe 'Get-SnapshotConfig' {
         $config.Snapshot.Incremental | Should -BeFalse
         $config.Snapshot.NetworkAccessPolicy | Should -BeExactly 'DenyAll'
         $config.Snapshot.PublicNetworkAccess | Should -BeExactly 'Disabled'
-        $config.Tags.CopyAllVmTags | Should -BeFalse
+        $config.Tags.CopyAllVmTags | Should -BeTrue
+        @($config.Tags.ExcludeVmTags).Count | Should -Be 0
         @($config.Tags.Rules | ForEach-Object { $_.Name }) | Should -Be @('CreatedBy', 'CreatedOn', 'ExpiresOn')
+        # CreatedBy comes from the connected account: nothing to type, no typing error
+        $config.Tags.Rules[0].Source | Should -BeExactly 'Computed'
+        $config.Tags.Rules[0].Value | Should -BeExactly 'Account'
         $config.Report.Delimiter | Should -BeExactly 'auto'
     }
 
@@ -86,6 +92,13 @@ Describe 'Get-SnapshotConfig' {
             $second.Snapshot.RetentionDays | Should -Be 30
             $second.Tags.Rules[0].Name | Should -BeExactly 'CreatedBy'
         }
+    }
+
+    It 'accepts ExcludeVmTags as one name or a list, and the computed value Account' {
+        $single = Get-TestConfig "@{ Tags = @{ ExcludeVmTags = 'AutoShutdown' } }"
+        @($single.Tags.ExcludeVmTags) | Should -Be @('AutoShutdown')
+        $list = Get-TestConfig "@{ Tags = @{ ExcludeVmTags = @('Auto*', 'Schedule'); Rules = @( @{ Name = 'Owner'; Source = 'Computed'; Value = 'Account' } ) } }"
+        @($list.Tags.ExcludeVmTags) | Should -Be @('Auto*', 'Schedule')
     }
 
     It 'rejects an unknown key' {

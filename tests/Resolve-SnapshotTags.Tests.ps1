@@ -25,10 +25,10 @@
     }
 
     function New-TestConfig {
-        param([object[]]$Rules, [bool]$CopyAll = $false)
+        param([object[]]$Rules, [bool]$CopyAll = $false, [string[]]$Exclude = @())
         @{
             Snapshot    = @{ DateFormat = 'yyyy-MM-dd'; RetentionDays = 30 }
-            Tags        = @{ CopyAllVmTags = $CopyAll; Rules = $Rules }
+            Tags        = @{ CopyAllVmTags = $CopyAll; ExcludeVmTags = $Exclude; Rules = $Rules }
             Environment = @{ Enabled = $true; Pattern = '(?i)-(prod|acc|dev)(-|$)'; Map = @{ prod = 'Production' }; Default = 'Unknown' }
         }
     }
@@ -38,11 +38,13 @@
             [hashtable]$Config,
             $Vm = (New-TestVm),
             [hashtable]$PromptValues = @{},
-            [scriptblock]$PromptCallback
+            [scriptblock]$PromptCallback,
+            [string]$AccountId = 'user@example.invalid',
+            [string[]]$ExcludeTag = @()
         )
-        InModuleScope SnapshotVM -Parameters @{ Config = $Config; Vm = $Vm; PromptValues = $PromptValues; PromptCallback = $PromptCallback; Date = $script:Date } {
-            param($Config, $Vm, $PromptValues, $PromptCallback, $Date)
-            $parameters = @{ Vm = $Vm; Config = $Config; Date = $Date; PromptValues = $PromptValues }
+        InModuleScope SnapshotVM -Parameters @{ Config = $Config; Vm = $Vm; PromptValues = $PromptValues; PromptCallback = $PromptCallback; Date = $script:Date; AccountId = $AccountId; ExcludeTag = $ExcludeTag } {
+            param($Config, $Vm, $PromptValues, $PromptCallback, $Date, $AccountId, $ExcludeTag)
+            $parameters = @{ Vm = $Vm; Config = $Config; Date = $Date; PromptValues = $PromptValues; AccountId = $AccountId; ExcludeTag = $ExcludeTag }
             if ($PromptCallback) { $parameters.PromptCallback = $PromptCallback }
             Resolve-SnapshotTags @parameters
         }
@@ -72,18 +74,47 @@ Describe 'Resolve-SnapshotTags' {
         InModuleScope SnapshotVM { Clear-SnapshotPromptCache }
     }
 
-    It 'applies the default rules: CreatedBy, CreatedOn, ExpiresOn' {
+    It 'applies the defaults: the VM tags, CreatedBy from the account, CreatedOn and ExpiresOn, with nothing to type' {
         $config = InModuleScope SnapshotVM { Get-SnapshotConfig }
-        $result = Resolve-TestTags -Config $config -PromptValues @{ CreatedBy = 'jdoe' }
-        $result.Tags.Count | Should -Be 3
-        $result.Tags.CreatedBy | Should -BeExactly 'jdoe'
+        $result = Resolve-TestTags -Config $config -PromptCallback { throw 'should not be called' }
+        $result.Tags.Count | Should -Be 6
+        $result.Tags.CreatedBy | Should -BeExactly 'user@example.invalid'
         $result.Tags.CreatedOn | Should -BeExactly '2026-03-05'
         $result.Tags.ExpiresOn | Should -BeExactly '2026-04-04'
+        $result.Tags.Project | Should -BeExactly 'Demo'
+        @($result.FromVm | Sort-Object) | Should -Be @('costcenter', 'Project', 'Unrelated')
         $result.Missing | Should -BeNullOrEmpty
+        { Assert-StrictTagTable -Tag $result.Tags } | Should -Not -Throw
+    }
+
+    It 'Computed Account is left out when no account is known' {
+        $config = New-TestConfig -Rules @( @{ Name = 'CreatedBy'; Source = 'Computed'; Value = 'Account' } )
+        $result = Resolve-TestTags -Config $config -AccountId ''
+        $result.Tags.ContainsKey('CreatedBy') | Should -BeFalse
+    }
+
+    It 'ExcludeVmTags never copies the matching VM tags, with wildcards and case ignored' {
+        $config = New-TestConfig -CopyAll $true -Exclude @('UNRELATED', 'cost*') -Rules @()
+        $result = Resolve-TestTags -Config $config
+        @($result.Tags.Keys) | Should -Be @('Project')
+        @($result.FromVm) | Should -Be @('Project')
+    }
+
+    It '-ExcludeTag leaves out VM tags for this run only' {
+        $config = New-TestConfig -CopyAll $true -Rules @()
+        @((Resolve-TestTags -Config $config -ExcludeTag 'Project', 'costcenter').Tags.Keys) | Should -Be @('Unrelated')
+        (Resolve-TestTags -Config $config).Tags.Count | Should -Be 3
+    }
+
+    It 'a tag set by a rule is not listed as copied from the VM' {
+        $config = New-TestConfig -CopyAll $true -Rules @( @{ Name = 'Project'; Source = 'Fixed'; Value = 'Override' } )
+        $result = Resolve-TestTags -Config $config
+        $result.Tags.Project | Should -BeExactly 'Override'
+        @($result.FromVm | Sort-Object) | Should -Be @('costcenter', 'Unrelated')
     }
 
     It 'returns tags that pass the strict check, even from a wrapped prompt value' {
-        $config = InModuleScope SnapshotVM { Get-SnapshotConfig }
+        $config = New-TestConfig -Rules @( @{ Name = 'CreatedBy'; Source = 'Prompt' } )
         $result = Resolve-TestTags -Config $config -PromptValues @{ CreatedBy = (Get-Date -Format 'yyyy') }
         { Assert-StrictTagTable -Tag $result.Tags } | Should -Not -Throw
     }

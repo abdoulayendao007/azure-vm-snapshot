@@ -7,14 +7,20 @@
         When a VM tag is missing or blank, IfMissing decides: Skip (default), Default, Computed or Prompt.
         Prompt values come, in order, from -PromptValues, the session cache (AskOncePerSession),
         -PromptCallback, then the rule default. A required value still missing is listed in Missing.
-        Other VM tags are copied only when Tags.CopyAllVmTags is $true, and the rules win.
+        With Tags.CopyAllVmTags, the other VM tags are copied too, except those matching
+        Tags.ExcludeVmTags or -ExcludeTag (wildcards allowed, case ignored); the rules win.
         Every value is a real [string] and Tags is a plain [hashtable], as New-AzSnapshotConfig requires.
     .PARAMETER Vm
         VM record: Name, ResourceGroup, SubscriptionName, Location, Tags.
     .PARAMETER PromptCallback
         Script block called with (Name, Default) that returns the value typed by the user.
+    .PARAMETER AccountId
+        The connected Azure account, for the computed value Account.
+    .PARAMETER ExcludeTag
+        VM tags not to copy for this run, on top of Tags.ExcludeVmTags.
     .OUTPUTS
-        [pscustomobject] with Tags ([hashtable]) and Missing ([string[]]).
+        [pscustomobject] with Tags ([hashtable]), Missing ([string[]]) and FromVm ([string[]]: the
+        names in Tags copied from the VM and not set by a rule, which the user may remove).
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -23,7 +29,9 @@
         [Parameter(Mandatory = $true)][hashtable]$Config,
         [Parameter(Mandatory = $true)][datetime]$Date,
         [hashtable]$PromptValues = @{},
-        [scriptblock]$PromptCallback
+        [scriptblock]$PromptCallback,
+        [string]$AccountId,
+        [string[]]$ExcludeTag = @()
     )
 
     if ($null -eq $script:PromptCache) { $script:PromptCache = @{} }
@@ -38,8 +46,16 @@
     }
 
     $tags = @{}
+    $fromVm = New-Object -TypeName 'System.Collections.Generic.List[string]'
     if ($Config.Tags.CopyAllVmTags) {
-        foreach ($key in $vmTags.Keys) { $tags[$key] = $vmTags[$key] }
+        $excluded = @(@($Config.Tags.ExcludeVmTags) + @($ExcludeTag) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+        foreach ($key in $vmTags.Keys) {
+            $isExcluded = $false
+            foreach ($pattern in $excluded) { if ($key -like [string]$pattern) { $isExcluded = $true; break } }
+            if ($isExcluded) { continue }
+            $tags[$key] = $vmTags[$key]
+            $fromVm.Add($key)
+        }
     }
 
     $missing = New-Object -TypeName 'System.Collections.Generic.List[string]'
@@ -50,7 +66,7 @@
 
         switch ($rule.Source) {
             'Fixed' { $value = $rule.Value }
-            'Computed' { $value = Get-ComputedTagValue -Rule $rule -Vm $Vm -Config $Config -Date $Date }
+            'Computed' { $value = Get-ComputedTagValue -Rule $rule -Vm $Vm -Config $Config -Date $Date -AccountId $AccountId }
             'Prompt' {
                 $required = ($null -eq $rule.Required) -or $rule.Required
                 $value = Get-PromptedTagValue -Rule $rule -PromptValues $PromptValues -PromptCallback $PromptCallback
@@ -61,7 +77,7 @@
                 else {
                     switch ($rule.IfMissing) {
                         'Default' { $value = $rule.Default }
-                        'Computed' { $value = Get-ComputedTagValue -Rule $rule -Vm $Vm -Config $Config -Date $Date }
+                        'Computed' { $value = Get-ComputedTagValue -Rule $rule -Vm $Vm -Config $Config -Date $Date -AccountId $AccountId }
                         'Prompt' {
                             $required = $true
                             $value = Get-PromptedTagValue -Rule $rule -PromptValues $PromptValues -PromptCallback $PromptCallback
@@ -78,17 +94,19 @@
 
         # Remove first, so that the rule also sets the spelling of the tag name
         $tags.Remove($name)
+        foreach ($copied in @($fromVm)) { if ($copied -ieq $name) { $null = $fromVm.Remove($copied) } }
         $tags[$name] = [string]$value
     }
 
     return [pscustomobject]@{
         Tags    = $tags
         Missing = [string[]]$missing.ToArray()
+        FromVm  = [string[]]($fromVm.ToArray() | Sort-Object)
     }
 }
 
 function Get-ComputedTagValue {
-    param($Rule, [pscustomobject]$Vm, [hashtable]$Config, [datetime]$Date)
+    param($Rule, [pscustomobject]$Vm, [hashtable]$Config, [datetime]$Date, [string]$AccountId)
 
     $culture = [Globalization.CultureInfo]::InvariantCulture
     $value = switch ($Rule.Value) {
@@ -98,6 +116,7 @@ function Get-ComputedTagValue {
             $environment = Get-VmEnvironment -VmName $Vm.Name -Config $Config
             if ($null -eq $environment) { [string]$Config.Environment.Default } else { $environment }
         }
+        'Account' { [string]$AccountId }
         'Location' { [string]$Vm.Location }
         'VmName' { [string]$Vm.Name }
         'ResourceGroup' { [string]$Vm.ResourceGroup }

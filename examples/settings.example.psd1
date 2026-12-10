@@ -21,17 +21,24 @@
     }
 
     Tags = @{
-        CopyAllVmTags = $false               # $true copie d'abord tous les tags de la VM, puis applique les règles
+        # Tous les tags de la VM sont copiés ; en console, on peut en retirer par numéro avant la création
+        CopyAllVmTags = $true
+
+        # Tags de la VM jamais copiés sur un snapshot (jokers acceptés, majuscules ignorées)
+        ExcludeVmTags = @('AutoShutdown', 'Schedule*')
 
         # Source    : Vm (tag lu sur la VM) | Fixed (valeur fixe) | Prompt (demandé) | Computed (calculé)
         # IfMissing : si le tag manque sur la VM (Source = Vm) : Prompt | Default | Computed | Skip (par défaut)
-        # Computed  : Today | Expiry | Environment | Location | VmName | ResourceGroup | SubscriptionName
+        # Computed  : Today | Expiry | Account (compte Azure connecté) | Environment | Location | VmName | ResourceGroup | SubscriptionName
         # Format    : mise en forme d'une valeur calculée, {0} = la valeur
         # VmTag     : nom du tag sur la VM, s'il diffère de Name
         # Required  : (Prompt) $false = le tag est simplement omis si rien n'est saisi
         Rules = @(
-            # Demandé une seule fois par session
-            @{ Name = 'Createur';         Source = 'Prompt';   Default = ''; AskOncePerSession = $true }
+            # Compte Azure connecté : rien à taper, aucune faute de saisie
+            @{ Name = 'Createur';         Source = 'Computed'; Value = 'Account' }
+
+            # Demandé à chaque snapshot, facultatif (omis si rien n'est saisi)
+            @{ Name = 'Motif';            Source = 'Prompt';   Required = $false }
 
             # Dates calculées (format DateFormat)
             @{ Name = 'Date_de_creation'; Source = 'Computed'; Value = 'Today' }

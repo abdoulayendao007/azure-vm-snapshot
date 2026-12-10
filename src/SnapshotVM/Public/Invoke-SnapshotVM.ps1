@@ -4,7 +4,7 @@
         Creates a snapshot of every disk (OS and data) of an Azure VM.
     .DESCRIPTION
         Without -VmName, runs interactively: search by part of the name, choice by full name,
-        values of the tags to type, confirmation, then another VM if wanted.
+        tags copied from the VM that can be removed by number, confirmation, then another VM if wanted.
         With -VmName, runs without any question: the name must match exactly (case ignored),
         and the tag values to type are given with -Tag.
         The VM is never stopped: the snapshots are crash-consistent. Disks that cannot be
@@ -21,6 +21,8 @@
         Settings file. Without it: SNAPSHOTVM_CONFIG, then Documents\SnapshotVM\settings.psd1, then the defaults.
     .PARAMETER Tag
         Values of the tags whose rule has Source = Prompt, for example @{ CreatedBy = 'Alex' }.
+    .PARAMETER ExcludeTag
+        VM tags not to copy on the snapshots for this run, wildcards allowed, for example 'AutoShutdown'.
     .PARAMETER ReportPath
         Folder of the CSV report, instead of Report.Path or Documents\SnapshotVM\Reports.
     .PARAMETER NoReport
@@ -43,6 +45,7 @@
         [string]$ResourceGroupName,
         [string]$ConfigPath,
         [hashtable]$Tag = @{},
+        [string[]]$ExcludeTag = @(),
         [string]$ReportPath,
         [switch]$NoReport,
         [switch]$Force
@@ -76,9 +79,31 @@
         $null = Set-AzContext -Subscription $Vm.SubscriptionId -Scope Process -WhatIf:$false -Confirm:$false -ErrorAction Stop
 
         $disks = @(Get-VmDiskList -Vm $Vm)
-        $tagResult = Resolve-SnapshotTags -Vm $Vm -Config $config -Date $now -PromptValues $Tag -PromptCallback $promptCallback
+        $tagParameters = @{ Vm = $Vm; Config = $config; Date = $now; PromptValues = $Tag; PromptCallback = $promptCallback; AccountId = $session.AccountId; ExcludeTag = $ExcludeTag }
+        $tagResult = Resolve-SnapshotTags @tagParameters
         if ($tagResult.Missing.Count -gt 0) { throw (Get-SnapshotMessage 'TagsMissing' ($tagResult.Missing -join ', ') $tagResult.Missing[0]) }
         $tags = $tagResult.Tags
+
+        # Interactive mode: the tags copied from the VM can be removed before anything is created
+        $fromVm = @($tagResult.FromVm)
+        if ($interactive -and $fromVm.Count -gt 0) {
+            Write-Host (Get-SnapshotMessage 'VmTagsHeader')
+            for ($i = 0; $i -lt $fromVm.Count; $i++) { Write-Host ('  {0}. {1} = {2}' -f ($i + 1), $fromVm[$i], $tags[$fromVm[$i]]) }
+            while ($true) {
+                $answer = [string](Read-Host -Prompt (Get-SnapshotMessage 'PromptRemoveTags'))
+                $numbers = New-Object -TypeName 'System.Collections.Generic.List[int]'
+                $valid = $true
+                foreach ($token in @($answer -split '[\s,;]+' | Where-Object { $_ })) {
+                    $number = 0
+                    if ([int]::TryParse($token, [ref]$number) -and $number -ge 1 -and $number -le $fromVm.Count) { $numbers.Add($number) }
+                    else { Write-Warning (Get-SnapshotMessage 'InvalidNumber' $token); $valid = $false; break }
+                }
+                if ($valid) {
+                    foreach ($number in $numbers) { $null = $tags.Remove($fromVm[$number - 1]) }
+                    break
+                }
+            }
+        }
 
         $snapshotTargetGroup = if ($config.Snapshot.TargetResourceGroup) { [string]$config.Snapshot.TargetResourceGroup } else { [string]$Vm.ResourceGroup }
 

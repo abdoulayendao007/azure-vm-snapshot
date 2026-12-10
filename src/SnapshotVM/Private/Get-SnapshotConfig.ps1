@@ -159,6 +159,14 @@ function Test-SnapshotConfig {
     }
 
     $null = & $checkType 'Tags.CopyAllVmTags' $Config.Tags.CopyAllVmTags ([bool]) $typeBool
+    # ExcludeVmTags: one name or a list of names, wildcards allowed
+    $exclude = $Config.Tags.ExcludeVmTags
+    if ($null -ne $exclude) {
+        $names = if ($exclude -is [array]) { $exclude } else { @($exclude) }
+        if (@($names | Where-Object { $_ -isnot [string] -or [string]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
+            $errors.Add((Get-SnapshotMessage 'ConfigInvalidType' 'Tags.ExcludeVmTags' (Get-SnapshotMessage 'TypeNameList')))
+        }
+    }
     $rules = $Config.Tags.Rules
     if ($null -eq $rules) { $rules = @() }
     if ($rules -is [hashtable]) { $rules = @($rules) }
@@ -202,7 +210,7 @@ function Test-SnapshotTagRules {
     $allowedKeys = @('Name', 'Source', 'VmTag', 'Value', 'Format', 'IfMissing', 'Default', 'Required', 'AskOncePerSession')
     $sources = @('Vm', 'Fixed', 'Prompt', 'Computed')
     $ifMissingValues = @('Prompt', 'Default', 'Computed', 'Skip')
-    $computedValues = @('Today', 'Expiry', 'Environment', 'Location', 'VmName', 'ResourceGroup', 'SubscriptionName')
+    $computedValues = @('Today', 'Expiry', 'Account', 'Environment', 'Location', 'VmName', 'ResourceGroup', 'SubscriptionName')
     $typeString = Get-SnapshotMessage 'TypeString'
     $seen = @{}
 

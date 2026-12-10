@@ -79,7 +79,8 @@ Describe 'Invoke-SnapshotVM' {
         @($results | Where-Object { $_.Status -eq 'OK' }).Count | Should -Be 3
         @($results | Where-Object { $_.Status -eq 'Skipped' } | ForEach-Object { $_.DiskName }) | Should -Be @('legacy-vhd')
         Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { $ResourceGroupName -eq 'rg-demo' -and $AsJob }
-        Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { $Tag.CreatedBy -eq 'Alex' -and $Tag.CreatedOn -and $Tag.ExpiresOn }
+        # Defaults: CreatedBy from the connected account and the VM tags copied, nothing typed
+        Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { $Tag.CreatedBy -eq 'user@example.invalid' -and $Tag.Project -eq 'Demo' -and $Tag.CreatedOn -and $Tag.ExpiresOn }
         Should -Invoke Set-AzContext -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Subscription -eq '00000000-0000-0000-0000-000000000001' -and $Scope -eq 'Process' }
         Get-ReportFile | Should -BeNullOrEmpty
     }
@@ -134,7 +135,9 @@ Describe 'Invoke-SnapshotVM' {
     }
 
     It 'fails listing the missing prompt values in parameter mode' {
-        { Invoke-SnapshotVM -VmName 'vm-app-prod-01' -NoReport } | Should -Throw -ExpectedMessage '*CreatedBy*-Tag*'
+        $configFile = Join-Path -Path $TestDrive -ChildPath 'prompt.psd1'
+        [IO.File]::WriteAllText($configFile, "@{ Tags = @{ Rules = @( @{ Name = 'Ticket'; Source = 'Prompt' } ) } }", (New-Object -TypeName Text.UTF8Encoding -ArgumentList $true))
+        { Invoke-SnapshotVM -VmName 'vm-app-prod-01' -ConfigPath $configFile -NoReport } | Should -Throw -ExpectedMessage '*Ticket*-Tag*'
         Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 0
     }
 
@@ -195,14 +198,30 @@ Describe 'Invoke-SnapshotVM' {
         @(Import-Csv -Path $files[0].FullName).Count | Should -Be 4
     }
 
-    It 'interactive mode asks for the VM by its full name, then for the missing tag values' {
+    It '-ExcludeTag leaves VM tags out in parameter mode' {
+        $null = Invoke-SnapshotVM -VmName 'vm-app-prod-01' -ExcludeTag 'Project' -NoReport
+        Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { -not $Tag.ContainsKey('Project') -and $Tag.CreatedBy }
+    }
+
+    It 'interactive mode removes the VM tags chosen by number, after an invalid answer' {
         $script:Answers = New-Object -TypeName System.Collections.Queue
-        foreach ($answer in 'app', 'vm-app-prod-01', 'Alex', 'n') { $script:Answers.Enqueue($answer) }
+        foreach ($answer in 'app', 'vm-app-prod-01', 'x', '1', 'n') { $script:Answers.Enqueue($answer) }
+        Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
+        Mock -CommandName Write-Warning -ModuleName SnapshotVM -MockWith { }
+        $null = Invoke-SnapshotVM -Force -NoReport
+        $script:Answers.Count | Should -Be 0
+        Should -Invoke Write-Warning -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Message -like "*'x'*" }
+        Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { -not $Tag.ContainsKey('Project') -and $Tag.CreatedBy }
+    }
+
+    It 'interactive mode asks for the VM by its full name and keeps the VM tags on Enter' {
+        $script:Answers = New-Object -TypeName System.Collections.Queue
+        foreach ($answer in 'app', 'vm-app-prod-01', '', 'n') { $script:Answers.Enqueue($answer) }
         Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
         $null = Invoke-SnapshotVM -Force -NoReport
         $script:Answers.Count | Should -Be 0
         Should -Invoke Search-AzGraph -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Query -match "name contains 'app'" }
-        Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { $Tag.CreatedBy -eq 'Alex' }
+        Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { $Tag.CreatedBy -eq 'user@example.invalid' -and $Tag.Project -eq 'Demo' }
         Should -Invoke Set-AzContext -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Context.Name -eq 'original' }
     }
 
