@@ -34,6 +34,7 @@ Describe 'Find-VmByName' {
                 tags           = [pscustomobject]@{ Project = 'Demo' }
                 vmSize         = 'Standard_B2s'
                 osType         = 'Linux'
+                diskCount      = 3
                 powerState     = 'PowerState/running'
             }
         }
@@ -79,7 +80,13 @@ Describe 'Find-VmByName' {
         $vm.Tags.Project | Should -BeExactly 'Demo'
         $vm.VmSize | Should -BeExactly 'Standard_B2s'
         $vm.OsType | Should -BeExactly 'Linux'
+        $vm.DiskCount | Should -Be 3
         $vm.PowerState | Should -BeExactly 'running'
+    }
+
+    It 'counts the OS disk and the data disks in the same query' {
+        $null = Find-TestVm -Pattern 'app'
+        Should -Invoke Search-AzGraph -ModuleName SnapshotVM -Times 1 -ParameterFilter { $Query -match [regex]::Escape('diskCount = 1 + coalesce(array_length(properties.storageProfile.dataDisks), 0)') }
     }
 
     It 'reads responses that have no Data property' {

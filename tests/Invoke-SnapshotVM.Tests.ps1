@@ -12,7 +12,7 @@
         [pscustomobject]@{
             name = $Name; resourceGroup = 'rg-demo'; subscriptionId = $SubscriptionId; location = 'canadacentral'
             id = "/subscriptions/$SubscriptionId/resourceGroups/rg-demo/providers/Microsoft.Compute/virtualMachines/$Name"
-            tags = $Tags; vmSize = 'Standard_B2s'; osType = 'Linux'; powerState = 'PowerState/running'
+            tags = $Tags; vmSize = 'Standard_B2s'; osType = 'Linux'; diskCount = 4; powerState = 'PowerState/running'
         }
     }
 
@@ -302,6 +302,45 @@ Describe 'Invoke-SnapshotVM' {
         Should -Invoke Search-AzGraph -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Query -match "name contains 'app'" }
         Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { $Tag.CreatedBy -eq 'user@example.invalid' -and $Tag.Project -eq 'Demo' }
         Should -Invoke Set-AzContext -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Context.Name -eq 'original' }
+    }
+
+    It 'interactive mode lists the VMs with their size, OS, disks and tags' {
+        $script:Answers = New-Object -TypeName System.Collections.Queue
+        # Search, no VM chosen (back to the search), then Enter to quit
+        foreach ($answer in 'app', '', '') { $script:Answers.Enqueue($answer) }
+        Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
+        $null = Invoke-SnapshotVM -NoReport
+        Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -like '*vm-app-prod-01*Standard_B2s*Linux*4 disk(s)*' }
+        Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -like '*Tags: Project=Demo' }
+    }
+
+    Context 'with CopyAllVmTags set to $false' {
+        BeforeEach {
+            $script:NoCopyConfig = Join-Path -Path $TestDrive -ChildPath 'nocopy.psd1'
+            [IO.File]::WriteAllText($script:NoCopyConfig, '@{ Tags = @{ CopyAllVmTags = $false } }', (New-Object -TypeName Text.UTF8Encoding -ArgumentList $true))
+        }
+
+        It 'parameter mode puts only the tags of the rules on the snapshots' {
+            $null = Invoke-SnapshotVM -VmName 'vm-app-prod-01' -ConfigPath $script:NoCopyConfig -NoReport
+            Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter {
+                -not $Tag.ContainsKey('Project') -and (@($Tag.Keys | Sort-Object) -join ',') -eq 'CreatedBy,CreatedOn,ExpiresOn'
+            }
+        }
+
+        It '-WhatIf shows only the tags of the rules in the plan and creates nothing' {
+            $null = Invoke-SnapshotVM -VmName 'vm-app-prod-01' -ConfigPath $script:NoCopyConfig -NoReport -WhatIf
+            Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -like '*CreatedBy=*' -and "$Object" -notlike '*Project*' }
+            Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 0
+        }
+
+        It 'interactive mode does not offer to remove VM tags, since none is copied' {
+            $script:Answers = New-Object -TypeName System.Collections.Queue
+            foreach ($answer in 'app', 'vm-app-prod-01', 'n') { $script:Answers.Enqueue($answer) }
+            Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
+            $null = Invoke-SnapshotVM -ConfigPath $script:NoCopyConfig -Force -NoReport
+            $script:Answers.Count | Should -Be 0
+            Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { -not $Tag.ContainsKey('Project') }
+        }
     }
 
     It 'interactive mode does not create anything for a name that is not in the list' {

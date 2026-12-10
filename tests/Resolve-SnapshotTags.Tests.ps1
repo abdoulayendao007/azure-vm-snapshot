@@ -206,6 +206,13 @@ Describe 'Resolve-SnapshotTags' {
         @((Resolve-TestTags -Config $config).Tags.Keys) | Should -Be @('Tool')
     }
 
+    It 'returns an empty FromVm list, not a list holding one empty name, when no VM tag is copied' {
+        $config = New-TestConfig -Rules @( @{ Name = 'Tool'; Source = 'Fixed'; Value = 'SnapshotVM' } )
+        $fromVm = (Resolve-TestTags -Config $config).FromVm
+        ($null -eq $fromVm) | Should -BeFalse -Because 'callers wrap it in @() and must get zero items, not one null item'
+        @($fromVm).Count | Should -Be 0
+    }
+
     It 'CopyAllVmTags copies them, and the rules win' {
         $config = New-TestConfig -CopyAll $true -Rules @( @{ Name = 'Project'; Source = 'Fixed'; Value = 'Override' } )
         $tags = (Resolve-TestTags -Config $config -Vm (New-TestVm -Tags @{ project = 'Demo'; Unrelated = 'x' })).Tags

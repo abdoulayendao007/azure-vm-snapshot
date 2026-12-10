@@ -205,7 +205,7 @@
 
             Write-Host (Get-SnapshotMessage 'VmListHeader' $found.Count)
             foreach ($candidate in $found) {
-                Write-Host ('  {0}  {1}  {2}  {3}' -f $candidate.Name, $candidate.ResourceGroup, $candidate.SubscriptionName, $candidate.PowerState)
+                foreach ($line in (Format-VmCandidate -Vm $candidate -Config $config)) { Write-Host $line }
             }
 
             $chosen = ([string](Read-Host -Prompt (Get-SnapshotMessage 'PromptVmName'))).Trim()

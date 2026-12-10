@@ -118,7 +118,7 @@
     return [pscustomobject]@{
         Tags    = $tags
         Missing = [string[]]$missing.ToArray()
-        FromVm  = [string[]]($fromVm.ToArray() | Sort-Object)
+        FromVm  = [string[]]@($fromVm.ToArray() | Sort-Object)
     }
 }
 

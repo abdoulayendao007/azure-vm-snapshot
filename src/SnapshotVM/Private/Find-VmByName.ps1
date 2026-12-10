@@ -30,6 +30,7 @@ Resources
 | project name, id, resourceGroup, subscriptionId, location, tags,
     vmSize = tostring(properties.hardwareProfile.vmSize),
     osType = tostring(properties.storageProfile.osDisk.osType),
+    diskCount = 1 + coalesce(array_length(properties.storageProfile.dataDisks), 0),
     powerState = tostring(properties.extended.instanceView.powerState.code)
 | order by name asc
 "@
@@ -68,6 +69,7 @@ Resources
             Tags             = ConvertTo-TagTable -Tags $row.tags
             VmSize           = [string]$row.vmSize
             OsType           = [string]$row.osType
+            DiskCount        = [int]$row.diskCount
             PowerState       = ([string]$row.powerState) -replace '^PowerState/', ''
         }
     }
