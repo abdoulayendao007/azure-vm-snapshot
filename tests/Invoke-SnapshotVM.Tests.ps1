@@ -1,0 +1,219 @@
+﻿BeforeAll {
+    . (Join-Path -Path $PSScriptRoot -ChildPath '_Helpers\TestHelpers.ps1')
+    . (Join-Path -Path $PSScriptRoot -ChildPath '_Helpers\AzStubs.ps1')
+    Import-SnapshotModule
+
+    $script:Sub1 = '00000000-0000-0000-0000-000000000001'
+    $script:Sub2 = '00000000-0000-0000-0000-000000000002'
+
+    # A Resource Graph row, as Search-AzGraph returns it
+    function New-GraphRow {
+        param([string]$Name, [string]$SubscriptionId = $script:Sub1)
+        [pscustomobject]@{
+            name = $Name; resourceGroup = 'rg-demo'; subscriptionId = $SubscriptionId; location = 'canadacentral'
+            id = "/subscriptions/$SubscriptionId/resourceGroups/rg-demo/providers/Microsoft.Compute/virtualMachines/$Name"
+            tags = [pscustomobject]@{ Project = 'Demo' }; vmSize = 'Standard_B2s'; osType = 'Linux'; powerState = 'PowerState/running'
+        }
+    }
+
+    function New-ManagedDisk {
+        param([int]$Lun, [string]$Name, [string]$ResourceGroup = 'rg-demo')
+        [pscustomobject]@{ Lun = $Lun; Name = $Name; DiffDiskSettings = $null; ManagedDisk = [pscustomobject]@{ Id = "/subscriptions/$script:Sub1/resourceGroups/$ResourceGroup/providers/Microsoft.Compute/disks/$Name" } }
+    }
+
+    # Shape of Get-AzVM: OS disk, two managed data disks and one unmanaged disk by default
+    function New-FakeAzVm {
+        param([object[]]$DataDisks = @((New-ManagedDisk -Lun 0 -Name 'data-a'), (New-ManagedDisk -Lun 1 -Name 'data-b'), [pscustomobject]@{ Lun = 2; Name = 'legacy-vhd'; ManagedDisk = $null }))
+        [pscustomobject]@{ StorageProfile = [pscustomobject]@{ OsDisk = (New-ManagedDisk -Lun 0 -Name 'vm-app-prod-01-osdisk'); DataDisks = $DataDisks } }
+    }
+
+    function Get-ReportFile { @(Get-ChildItem -Path $documents -Recurse -Filter '*.csv' -File) }
+}
+
+Describe 'Invoke-SnapshotVM' {
+    BeforeEach {
+        $env:SNAPSHOTVM_TEST_SAVED = $env:SNAPSHOTVM_CONFIG
+        $env:SNAPSHOTVM_CONFIG = $null
+        $documents = Join-Path -Path $TestDrive -ChildPath ('docs-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $documents | Out-Null
+        InModuleScope SnapshotVM { Clear-SnapshotPromptCache }
+
+        Mock -CommandName Get-DocumentsFolder -ModuleName SnapshotVM -MockWith { $documents }.GetNewClosure()
+        Mock -CommandName Get-UICulture -ModuleName SnapshotVM -MockWith { [cultureinfo]'en-US' }
+        Mock -CommandName Write-Host -ModuleName SnapshotVM -MockWith { }
+        Mock -CommandName Get-AzContext -ModuleName SnapshotVM -MockWith {
+            [pscustomobject]@{ Name = 'original'; Account = [pscustomobject]@{ Id = 'user@example.invalid' }; Tenant = [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000009' } }
+        }
+        Mock -CommandName Get-AzSubscription -ModuleName SnapshotVM -MockWith {
+            [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000001'; Name = 'sub-demo'; State = 'Enabled' }
+            [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000002'; Name = 'sub-lab'; State = 'Enabled' }
+        }
+        Mock -CommandName Set-AzContext -ModuleName SnapshotVM -MockWith { }
+        Mock -CommandName Search-AzGraph -ModuleName SnapshotVM -MockWith { [pscustomobject]@{ Data = @(New-GraphRow -Name 'vm-app-prod-01'); SkipToken = $null } }
+        Mock -CommandName Get-AzVM -ModuleName SnapshotVM -MockWith { New-FakeAzVm }
+        Mock -CommandName Get-AzDisk -ModuleName SnapshotVM -MockWith {
+            [pscustomobject]@{
+                Name = $DiskName; Location = 'canadacentral'; DiskSizeGB = 64; Sku = [pscustomobject]@{ Name = 'Premium_LRS' }
+                Id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/$ResourceGroupName/providers/Microsoft.Compute/disks/$DiskName"
+            }
+        }
+        Mock -CommandName Get-AzSnapshot -ModuleName SnapshotVM -MockWith { $null }
+        Mock -CommandName New-AzSnapshotConfig -ModuleName SnapshotVM -MockWith {
+            # As strict as the real cmdlet: a [hashtable] of real strings only
+            if ($PSBoundParameters.ContainsKey('Tag')) { Assert-StrictTagTable -Tag $Tag }
+            [pscustomobject]@{ Tag = $Tag }
+        }
+        Mock -CommandName New-AzSnapshot -ModuleName SnapshotVM -MockWith { [pscustomobject]@{ Id = 1; Name = $SnapshotName; State = 'Completed' } }
+        Mock -CommandName Wait-Job -ModuleName SnapshotVM -RemoveParameterType Job -MockWith { $Job }
+        Mock -CommandName Receive-Job -ModuleName SnapshotVM -RemoveParameterType Job -MockWith { }
+        Mock -CommandName Remove-Job -ModuleName SnapshotVM -RemoveParameterType Job -MockWith { }
+    }
+
+    AfterEach {
+        $env:SNAPSHOTVM_CONFIG = $env:SNAPSHOTVM_TEST_SAVED
+        $env:SNAPSHOTVM_TEST_SAVED = $null
+    }
+
+    It 'creates one snapshot per eligible disk, in the subscription of the VM' {
+        $results = @(Invoke-SnapshotVM -VmName 'vm-app-prod-01' -Tag @{ CreatedBy = 'Alex' } -NoReport)
+        @($results | Where-Object { $_.Status -eq 'OK' }).Count | Should -Be 3
+        @($results | Where-Object { $_.Status -eq 'Skipped' } | ForEach-Object { $_.DiskName }) | Should -Be @('legacy-vhd')
+        Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { $ResourceGroupName -eq 'rg-demo' -and $AsJob }
+        Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { $Tag.CreatedBy -eq 'Alex' -and $Tag.CreatedOn -and $Tag.ExpiresOn }
+        Should -Invoke Set-AzContext -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Subscription -eq '00000000-0000-0000-0000-000000000001' -and $Scope -eq 'Process' }
+        Get-ReportFile | Should -BeNullOrEmpty
+    }
+
+    It 'WhatIf creates nothing, writes no report, and still switches to the subscription of the VM' {
+        $script:SwitchCalls = New-Object -TypeName System.Collections.Generic.List[object]
+        Mock -CommandName Set-AzContext -ModuleName SnapshotVM -MockWith {
+            if ($Subscription) { $script:SwitchCalls.Add([pscustomobject]@{ Subscription = $Subscription }) }
+        }
+        $null = Invoke-SnapshotVM -VmName 'vm-app-prod-01' -Tag @{ CreatedBy = 'Alex' } -WhatIf
+        Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 0
+        Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 0
+        Get-ReportFile | Should -BeNullOrEmpty
+        $script:SwitchCalls.Count | Should -Be 1
+        $script:SwitchCalls[0].Subscription | Should -BeExactly '00000000-0000-0000-0000-000000000001'
+    }
+
+    It 'every Set-AzContext call passes -WhatIf:$false, so that a -WhatIf run reads the right subscription' {
+        # The real Set-AzContext supports -WhatIf: a mock cannot see the preference, so the code is checked
+        $moduleFolder = Join-Path -Path (Get-RepoRoot) -ChildPath 'src\SnapshotVM'
+        $calls = foreach ($file in (Get-ChildItem -Path $moduleFolder -Recurse -Filter '*.ps1' -File)) {
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$null)
+            $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Set-AzContext' }, $true)
+        }
+        @($calls).Count | Should -BeGreaterThan 0
+        foreach ($call in $calls) {
+            $whatIf = @($call.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'WhatIf' })
+            $whatIf.Count | Should -Be 1 -Because $call.Extent.Text
+            [string]$whatIf[0].Argument | Should -BeExactly '$false' -Because $call.Extent.Text
+        }
+    }
+
+    It 'fails on an ambiguous VM name without subscription or resource group' {
+        Mock -CommandName Search-AzGraph -ModuleName SnapshotVM -MockWith {
+            [pscustomobject]@{ Data = @((New-GraphRow -Name 'vm-app-prod-01'), (New-GraphRow -Name 'vm-app-prod-01' -SubscriptionId $script:Sub2)); SkipToken = $null }
+        }
+        { Invoke-SnapshotVM -VmName 'vm-app-prod-01' -Tag @{ CreatedBy = 'Alex' } -NoReport } | Should -Throw -ExpectedMessage '*-SubscriptionId*'
+        Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 0
+    }
+
+    It '-SubscriptionId resolves an ambiguous name' {
+        Mock -CommandName Search-AzGraph -ModuleName SnapshotVM -MockWith {
+            [pscustomobject]@{ Data = @((New-GraphRow -Name 'vm-app-prod-01'), (New-GraphRow -Name 'vm-app-prod-01' -SubscriptionId $script:Sub2)); SkipToken = $null }
+        }
+        $null = Invoke-SnapshotVM -VmName 'vm-app-prod-01' -SubscriptionId $script:Sub2 -Tag @{ CreatedBy = 'Alex' } -NoReport
+        Should -Invoke Set-AzContext -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Subscription -eq '00000000-0000-0000-0000-000000000002' }
+    }
+
+    It 'fails when no VM has exactly this name' {
+        Mock -CommandName Search-AzGraph -ModuleName SnapshotVM -MockWith { [pscustomobject]@{ Data = @(New-GraphRow -Name 'vm-app-prod-012'); SkipToken = $null } }
+        { Invoke-SnapshotVM -VmName 'vm-app-prod-01' -Tag @{ CreatedBy = 'Alex' } -NoReport } | Should -Throw -ExpectedMessage "*No VM named 'vm-app-prod-01'*"
+    }
+
+    It 'fails listing the missing prompt values in parameter mode' {
+        { Invoke-SnapshotVM -VmName 'vm-app-prod-01' -NoReport } | Should -Throw -ExpectedMessage '*CreatedBy*-Tag*'
+        Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 0
+    }
+
+    It 'a failing disk does not stop the others' {
+        Mock -CommandName New-AzSnapshot -ModuleName SnapshotVM -ParameterFilter { $SnapshotName -like '*data-a*' } -MockWith { throw 'AuthorizationFailed on Microsoft.Compute/snapshots/write' }
+        $results = @(Invoke-SnapshotVM -VmName 'vm-app-prod-01' -Tag @{ CreatedBy = 'Alex' } -NoReport)
+        $failed = @($results | Where-Object { $_.Status -eq 'Failed' })
+        $failed.Count | Should -Be 1
+        $failed[0].DiskName | Should -BeExactly 'data-a'
+        $failed[0].Message | Should -BeLike '*AuthorizationFailed*'
+        @($results | Where-Object { $_.Status -eq 'OK' }).Count | Should -Be 2
+    }
+
+    It 'names two same-named disks differently in one run' {
+        Mock -CommandName Get-AzVM -ModuleName SnapshotVM -MockWith { New-FakeAzVm -DataDisks @((New-ManagedDisk -Lun 0 -Name 'data' -ResourceGroup 'rg-a'), (New-ManagedDisk -Lun 1 -Name 'data' -ResourceGroup 'rg-b')) }
+        $results = @(Invoke-SnapshotVM -VmName 'vm-app-prod-01' -Tag @{ CreatedBy = 'Alex' } -NoReport)
+        $names = @($results | Where-Object { $_.DiskName -eq 'data' } | ForEach-Object { $_.SnapshotName })
+        $names.Count | Should -Be 2
+        @($names | Sort-Object -Unique).Count | Should -Be 2
+        @($results | Where-Object { $_.Status -eq 'OK' }).Count | Should -Be 3
+    }
+
+    It 'uses one date for names and tags across midnight' {
+        $script:DateCalls = 0
+        Mock -CommandName Get-Date -ModuleName SnapshotVM -MockWith {
+            $script:DateCalls++
+            if ($script:DateCalls -eq 1) { [datetime]'2026-03-05T23:59:59' } else { [datetime]'2026-03-06T00:00:01' }
+        }
+        $null = Invoke-SnapshotVM -VmName 'vm-app-prod-01' -Tag @{ CreatedBy = 'Alex' } -NoReport
+        Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { $SnapshotName -like '*-2026-03-05' }
+        Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { $Tag.CreatedOn -eq '2026-03-05' -and $Tag.ExpiresOn -eq '2026-04-04' }
+    }
+
+    It 'restores the original Az context, even after an error' {
+        Mock -CommandName Get-AzVM -ModuleName SnapshotVM -MockWith { throw 'ResourceNotFound' }
+        { Invoke-SnapshotVM -VmName 'vm-app-prod-01' -Tag @{ CreatedBy = 'Alex' } -NoReport } | Should -Throw -ExpectedMessage '*ResourceNotFound*'
+        Should -Invoke Set-AzContext -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Context.Name -eq 'original' -and $Scope -eq 'Process' }
+    }
+
+    It 'uses TargetResourceGroup when set' {
+        $configFile = Join-Path -Path $TestDrive -ChildPath 'target.psd1'
+        [IO.File]::WriteAllText($configFile, "@{ Snapshot = @{ TargetResourceGroup = 'rg-snapshots' } }", (New-Object -TypeName Text.UTF8Encoding -ArgumentList $true))
+        $null = Invoke-SnapshotVM -VmName 'vm-app-prod-01' -ConfigPath $configFile -Tag @{ CreatedBy = 'Alex' } -NoReport
+        Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { $ResourceGroupName -eq 'rg-snapshots' }
+        Should -Invoke Get-AzSnapshot -ModuleName SnapshotVM -ParameterFilter { $ResourceGroupName -eq 'rg-snapshots' }
+    }
+
+    It 'adds the time when a snapshot of the same name already exists today' {
+        Mock -CommandName Get-AzSnapshot -ModuleName SnapshotVM -ParameterFilter { $SnapshotName -notmatch '-\d{4}$' } -MockWith { [pscustomobject]@{ Name = $SnapshotName } }
+        $results = @(Invoke-SnapshotVM -VmName 'vm-app-prod-01' -Tag @{ CreatedBy = 'Alex' } -NoReport)
+        @($results | Where-Object { $_.Status -eq 'OK' } | ForEach-Object { $_.SnapshotName }) | Should -Match '-\d{4}-\d{2}-\d{2}-\d{4}$'
+    }
+
+    It 'writes the CSV report unless -NoReport' {
+        $null = Invoke-SnapshotVM -VmName 'vm-app-prod-01' -Tag @{ CreatedBy = 'Alex' }
+        $files = Get-ReportFile
+        $files.Count | Should -Be 1
+        @(Import-Csv -Path $files[0].FullName).Count | Should -Be 4
+    }
+
+    It 'interactive mode asks for the VM by its full name, then for the missing tag values' {
+        $script:Answers = New-Object -TypeName System.Collections.Queue
+        foreach ($answer in 'app', 'vm-app-prod-01', 'Alex', 'n') { $script:Answers.Enqueue($answer) }
+        Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
+        $null = Invoke-SnapshotVM -Force -NoReport
+        $script:Answers.Count | Should -Be 0
+        Should -Invoke Search-AzGraph -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Query -match "name contains 'app'" }
+        Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { $Tag.CreatedBy -eq 'Alex' }
+        Should -Invoke Set-AzContext -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Context.Name -eq 'original' }
+    }
+
+    It 'interactive mode does not create anything for a name that is not in the list' {
+        $script:Answers = New-Object -TypeName System.Collections.Queue
+        foreach ($answer in 'app', 'vm-other', '') { $script:Answers.Enqueue($answer) }
+        Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
+        Mock -CommandName Write-Warning -ModuleName SnapshotVM -MockWith { }
+        $null = Invoke-SnapshotVM -Force -NoReport
+        $script:Answers.Count | Should -Be 0
+        Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 0
+        Should -Invoke Write-Warning -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Message -like "*'vm-other'*" }
+    }
+}

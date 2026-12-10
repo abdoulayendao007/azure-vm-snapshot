@@ -18,13 +18,13 @@ function global:Get-AzSubscription {
 }
 
 function global:Connect-AzAccount {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     param([string]$Tenant)
     throw 'Connect-AzAccount is not mocked in this test.'
 }
 
 function global:Set-AzContext {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     param($Context, [string]$Subscription, [string]$Tenant, [string]$Scope)
     throw 'Set-AzContext is not mocked in this test.'
 }
@@ -54,7 +54,7 @@ function global:Get-AzSnapshot {
 }
 
 function global:New-AzSnapshotConfig {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     param(
         [string]$SkuName,
         [string]$Location,
@@ -76,7 +76,7 @@ function global:New-AzSnapshotConfig {
 }
 
 function global:New-AzSnapshot {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     param([string]$ResourceGroupName, [string]$SnapshotName, $Snapshot, [switch]$AsJob)
 
     $script:FakeJobId = 1 + [int]$script:FakeJobId

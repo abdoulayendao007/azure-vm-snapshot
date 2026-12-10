@@ -50,6 +50,23 @@ Describe 'Initialize-AzSession' {
         Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 1
     }
 
+    It 'checks that the Az commands exist' {
+        Mock -CommandName Get-AzContext -ModuleName SnapshotVM -MockWith { New-FakeContext }
+        Mock -CommandName Get-Command -ModuleName SnapshotVM -MockWith { [pscustomobject]@{ Name = $Name } }
+        $null = InModuleScope SnapshotVM { Initialize-AzSession }
+        foreach ($command in 'Get-AzContext', 'New-AzSnapshot', 'Search-AzGraph') {
+            Should -Invoke Get-Command -ModuleName SnapshotVM -Times 1 -ParameterFilter ([scriptblock]::Create("`$Name -eq '$command'"))
+        }
+    }
+
+    It 'throws a clear message naming the missing Az modules, before any Azure call' {
+        Mock -CommandName Get-AzContext -ModuleName SnapshotVM -MockWith { New-FakeContext }
+        Mock -CommandName Get-Command -ModuleName SnapshotVM -MockWith { [pscustomobject]@{ Name = $Name } }
+        Mock -CommandName Get-Command -ModuleName SnapshotVM -ParameterFilter { $Name -in @('Search-AzGraph', 'New-AzSnapshot') } -MockWith { $null }
+        { InModuleScope SnapshotVM { Initialize-AzSession } } | Should -Throw -ExpectedMessage '*Az.Compute, Az.ResourceGraph*Install-Module*'
+        Should -Invoke Get-AzContext -ModuleName SnapshotVM -Times 0
+    }
+
     It 'throws a clear message when no subscription is enabled' {
         Mock -CommandName Get-AzContext -ModuleName SnapshotVM -MockWith { New-FakeContext }
         Mock -CommandName Get-AzSubscription -ModuleName SnapshotVM -MockWith {

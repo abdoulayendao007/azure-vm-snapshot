@@ -28,6 +28,13 @@ Describe 'Az stubs' {
         $unknown | Should -BeNullOrEmpty
     }
 
+    It '<Stub> supports -WhatIf exactly when the real cmdlet does' -ForEach $stubCases {
+        if (-not (Get-Module -ListAvailable -Name $Module)) { Set-ItResult -Skipped -Because "$Module is not installed" }
+        $real = Get-Command -Name $Stub -Module $Module -CommandType Cmdlet -ErrorAction Stop
+        $stubCommand = Get-Command -Name $Stub -CommandType Function
+        $stubCommand.Parameters.ContainsKey('WhatIf') | Should -Be $real.Parameters.ContainsKey('WhatIf')
+    }
+
     It 'New-AzSnapshotConfig -Tag has the type of the real cmdlet' {
         if (-not (Get-Module -ListAvailable -Name Az.Compute)) { Set-ItResult -Skipped -Because 'Az.Compute is not installed' }
         $real = Get-Command -Name New-AzSnapshotConfig -Module Az.Compute -CommandType Cmdlet

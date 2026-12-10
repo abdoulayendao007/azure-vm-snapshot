@@ -1,0 +1,209 @@
+﻿function Invoke-SnapshotVM {
+    <#
+    .SYNOPSIS
+        Creates a snapshot of every disk (OS and data) of an Azure VM.
+    .DESCRIPTION
+        Without -VmName, runs interactively: search by part of the name, choice by full name,
+        values of the tags to type, confirmation, then another VM if wanted.
+        With -VmName, runs without any question: the name must match exactly (case ignored),
+        and the tag values to type are given with -Tag.
+        The VM is never stopped: the snapshots are crash-consistent. Disks that cannot be
+        snapshotted (ephemeral OS disk, unmanaged disk) are skipped and reported.
+        The Az context is switched to the subscription of the VM for this process only, and
+        restored at the end, even after an error.
+    .PARAMETER VmName
+        Full name of the VM. Without it, the command runs interactively.
+    .PARAMETER SubscriptionId
+        Subscription of the VM, when the same name exists in several subscriptions.
+    .PARAMETER ResourceGroupName
+        Resource group of the VM, when the same name exists in several resource groups.
+    .PARAMETER ConfigPath
+        Settings file. Without it: SNAPSHOTVM_CONFIG, then Documents\SnapshotVM\settings.psd1, then the defaults.
+    .PARAMETER Tag
+        Values of the tags whose rule has Source = Prompt, for example @{ CreatedBy = 'Alex' }.
+    .PARAMETER ReportPath
+        Folder of the CSV report, instead of Report.Path or Documents\SnapshotVM\Reports.
+    .PARAMETER NoReport
+        Writes no CSV report.
+    .PARAMETER Force
+        Interactive mode: creates the snapshots without asking for confirmation.
+    .EXAMPLE
+        Invoke-SnapshotVM
+    .EXAMPLE
+        Invoke-SnapshotVM -VmName vm-app-prod-01 -Tag @{ CreatedBy = 'Alex' } -WhatIf
+    .OUTPUTS
+        Parameter mode: one result per disk (VmName, Role, Lun, DiskName, SnapshotName, Status, Message).
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Console display; the results go to the pipeline.')]
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Position = 0)][string]$VmName,
+        [string]$SubscriptionId,
+        [string]$ResourceGroupName,
+        [string]$ConfigPath,
+        [hashtable]$Tag = @{},
+        [string]$ReportPath,
+        [switch]$NoReport,
+        [switch]$Force
+    )
+
+    $config = Get-SnapshotConfig -ConfigPath $ConfigPath
+    $usedConfig = Resolve-SnapshotConfigPath -ConfigPath $ConfigPath
+    if ($usedConfig) { Write-Host (Get-SnapshotMessage 'ConfigUsed' $usedConfig) } else { Write-Host (Get-SnapshotMessage 'ConfigDefaults') }
+
+    $interactive = [string]::IsNullOrWhiteSpace($VmName)
+    $session = Initialize-AzSession -Interactive:$interactive
+    Write-Host (Get-SnapshotMessage 'Connected' $session.AccountId $session.Subscriptions.Count)
+
+    $promptCallback = $null
+    if ($interactive) {
+        $promptCallback = {
+            param($Name, $Default)
+            $label = if ($Default) { '{0} [{1}]' -f $Name, $Default } else { $Name }
+            Read-Host -Prompt $label
+        }
+    }
+
+    # Snapshots of one VM. Runs in a child scope, so it sees $PSCmdlet, $config and the parameters.
+    $snapshotOneVm = {
+        param($Vm)
+
+        # One date for the whole run: the names and the date tags stay the same across midnight
+        $now = Get-Date
+
+        # The real Set-AzContext supports -WhatIf: without -WhatIf:$false, a -WhatIf run would read the wrong subscription
+        $null = Set-AzContext -Subscription $Vm.SubscriptionId -Scope Process -WhatIf:$false -Confirm:$false -ErrorAction Stop
+
+        $disks = @(Get-VmDiskList -Vm $Vm)
+        $tagResult = Resolve-SnapshotTags -Vm $Vm -Config $config -Date $now -PromptValues $Tag -PromptCallback $promptCallback
+        if ($tagResult.Missing.Count -gt 0) { throw (Get-SnapshotMessage 'TagsMissing' ($tagResult.Missing -join ', ') $tagResult.Missing[0]) }
+        $tags = $tagResult.Tags
+
+        $snapshotTargetGroup = if ($config.Snapshot.TargetResourceGroup) { [string]$config.Snapshot.TargetResourceGroup } else { [string]$Vm.ResourceGroup }
+
+        # Names planned in this run count as taken: two disks of the same name get two names
+        $snapshotPlannedNames = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
+        $isTaken = { param($Candidate) $snapshotPlannedNames.Contains($Candidate) -or (Test-SnapshotExists -ResourceGroupName $snapshotTargetGroup -Name $Candidate) }
+
+        $plan = foreach ($disk in $disks) {
+            $item = [pscustomobject]@{ Disk = $disk; Name = $null; Error = $null }
+            if (-not $disk.Skip) {
+                try {
+                    $item.Name = Get-SnapshotName -DiskName $disk.Name -VmName $Vm.Name -Config $config -Date $now -Exists $isTaken
+                    $null = $snapshotPlannedNames.Add($item.Name)
+                }
+                catch { $item.Error = [string]$_.Exception.Message }
+            }
+            $item
+        }
+        $plan = @($plan)
+
+        Write-Host ''
+        Write-Host (Get-SnapshotMessage 'PlanHeader' $Vm.Name $Vm.ResourceGroup $Vm.SubscriptionName $disks.Count $snapshotTargetGroup)
+        foreach ($item in $plan) {
+            $detail = if ($item.Disk.Skip) { Get-SnapshotMessage $item.Disk.SkipReason } elseif ($item.Error) { $item.Error } else { $item.Name }
+            Write-Host ('  {0,-4} {1} -> {2}' -f $item.Disk.Role, $item.Disk.Name, $detail)
+        }
+        Write-Host ('  ' + (Get-SnapshotMessage 'PlanTags' ((@($tags.Keys | Sort-Object) | ForEach-Object { '{0}={1}' -f $_, $tags[$_] }) -join '; ')))
+
+        $toCreate = @($plan | Where-Object { $_.Name })
+        if ($interactive -and -not $Force -and -not $WhatIfPreference -and $toCreate.Count -gt 0) {
+            if (-not $PSCmdlet.ShouldContinue((Get-SnapshotMessage 'ConfirmQuestion' $toCreate.Count), (Get-SnapshotMessage 'ConfirmCaption' $Vm.Name))) {
+                Write-Host (Get-SnapshotMessage 'Cancelled')
+                return
+            }
+        }
+
+        $results = New-Object -TypeName 'System.Collections.Generic.List[object]'
+        $launched = New-Object -TypeName 'System.Collections.Generic.List[object]'
+        foreach ($item in $plan) {
+            $disk = $item.Disk
+            $line = [pscustomobject]@{ VmName = $Vm.Name; Role = $disk.Role; Lun = $disk.Lun; DiskName = [string]$disk.Name; SnapshotName = [string]$item.Name; Status = 'Skipped'; Message = '' }
+            if ($disk.Skip) { $line.Message = Get-SnapshotMessage $disk.SkipReason; $results.Add($line); continue }
+            if ($item.Error) { $line.Status = 'Failed'; $line.Message = $item.Error; $results.Add($line); continue }
+            if (-not $PSCmdlet.ShouldProcess(('{0} ({1})' -f $item.Name, $snapshotTargetGroup), (Get-SnapshotMessage 'ActionCreate' $disk.Name))) { continue }
+            try {
+                $job = New-VmDiskSnapshot -Disk $disk -Name $item.Name -Tags $tags -ResourceGroupName $snapshotTargetGroup -Config $config
+                $launched.Add([pscustomobject]@{ Job = $job; Disk = $disk; SnapshotName = $item.Name })
+            }
+            catch {
+                $line.Status = 'Failed'
+                $line.Message = [string]$_.Exception.Message
+                $results.Add($line)
+            }
+        }
+
+        if ($launched.Count -gt 0) {
+            Write-Host (Get-SnapshotMessage 'Waiting' $launched.Count)
+            foreach ($result in @(Receive-SnapshotJob -Launched $launched.ToArray() -VmName $Vm.Name)) { $results.Add($result) }
+        }
+        if ($WhatIfPreference) { return }
+
+        # One line per result: Format-Table would cut long names and hide the status
+        Write-Host ''
+        foreach ($result in $results) {
+            Write-Host ('  [{0}] {1} -> {2} {3}' -f $result.Status, $result.DiskName, $result.SnapshotName, $result.Message)
+        }
+
+        if ($config.Report.Enabled -and -not $NoReport -and $results.Count -gt 0) {
+            $reportParameters = @{ Results = $results.ToArray(); VmName = $Vm.Name; Config = $config; Date = $now }
+            if ($ReportPath) { $reportParameters.Path = $ReportPath }
+            Write-Host (Get-SnapshotMessage 'ReportWritten' (Export-SnapshotReport @reportParameters))
+        }
+
+        if (-not $interactive) { $results.ToArray() }
+    }
+
+    try {
+        if (-not $interactive) {
+            $candidates = @(Find-VmByName -Pattern $VmName -Session $session -Mode 'Contains')
+            $vm = Select-SnapshotVm -Candidates $candidates -Name $VmName -SubscriptionId $SubscriptionId -ResourceGroupName $ResourceGroupName
+            & $snapshotOneVm $vm
+            return
+        }
+
+        while ($true) {
+            $search = [string](Read-Host -Prompt (Get-SnapshotMessage 'PromptSearch'))
+            if ([string]::IsNullOrWhiteSpace($search)) { break }
+            try { $found = @(Find-VmByName -Pattern $search.Trim() -Session $session -Mode $config.Search.Mode) }
+            catch { Write-Warning $_.Exception.Message; continue }
+            if ($found.Count -eq 0) { Write-Host (Get-SnapshotMessage 'NoVmFound' $search.Trim()); continue }
+
+            Write-Host (Get-SnapshotMessage 'VmListHeader' $found.Count)
+            foreach ($candidate in $found) {
+                Write-Host ('  {0}  {1}  {2}  {3}' -f $candidate.Name, $candidate.ResourceGroup, $candidate.SubscriptionName, $candidate.PowerState)
+            }
+
+            $chosen = ([string](Read-Host -Prompt (Get-SnapshotMessage 'PromptVmName'))).Trim()
+            if (-not $chosen) { continue }
+            $matching = @($found | Where-Object { $_.Name -ieq $chosen })
+            if ($matching.Count -eq 0) { Write-Warning (Get-SnapshotMessage 'VmNotInList' $chosen); continue }
+
+            $vm = $matching[0]
+            if ($matching.Count -gt 1) {
+                for ($i = 0; $i -lt $matching.Count; $i++) {
+                    Write-Host ('  {0}. {1}  {2}  {3}' -f ($i + 1), $matching[$i].Name, $matching[$i].ResourceGroup, $matching[$i].SubscriptionName)
+                }
+                $answer = [string](Read-Host -Prompt (Get-SnapshotMessage 'PromptVmNumber' $chosen))
+                $number = 0
+                if (-not [int]::TryParse($answer.Trim(), [ref]$number) -or $number -lt 1 -or $number -gt $matching.Count) {
+                    Write-Warning (Get-SnapshotMessage 'InvalidNumber' $answer)
+                    continue
+                }
+                $vm = $matching[$number - 1]
+            }
+
+            try { & $snapshotOneVm $vm }
+            catch { Write-Warning $_.Exception.Message }
+
+            $again = [string](Read-Host -Prompt (Get-SnapshotMessage 'AnotherVm'))
+            if ($again.Trim() -notmatch '^(y|yes|o|oui)$') { break }
+        }
+    }
+    finally {
+        if ($session.Context) {
+            $null = Set-AzContext -Context $session.Context -Scope Process -WhatIf:$false -Confirm:$false -ErrorAction SilentlyContinue
+        }
+    }
+}
