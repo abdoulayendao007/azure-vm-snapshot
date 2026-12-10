@@ -1,5 +1,7 @@
 # Fichiers locaux, jamais publiés
 .scrub-words.local.txt
+_reference/
+_plans/
 
 # Rapports générés par l'outil
 Rapports/
