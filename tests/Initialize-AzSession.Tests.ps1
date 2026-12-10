@@ -1,0 +1,60 @@
+﻿BeforeAll {
+    . (Join-Path -Path $PSScriptRoot -ChildPath '_Helpers\TestHelpers.ps1')
+    . (Join-Path -Path $PSScriptRoot -ChildPath '_Helpers\AzStubs.ps1')
+    Import-SnapshotModule
+    Mock -CommandName Get-UICulture -ModuleName SnapshotVM -MockWith { [cultureinfo]'en-US' }
+
+    function New-FakeContext {
+        [pscustomobject]@{
+            Account = [pscustomobject]@{ Id = 'user@example.invalid' }
+            Tenant  = [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000009' }
+        }
+    }
+}
+
+Describe 'Initialize-AzSession' {
+    BeforeEach {
+        $global:SnapshotTestConnected = $false
+        Mock -CommandName Get-AzSubscription -ModuleName SnapshotVM -MockWith {
+            [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000001'; Name = 'sub-demo'; State = 'Enabled' }
+            [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000002'; Name = 'sub-lab'; State = 'Enabled' }
+            [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000003'; Name = 'sub-old'; State = 'Disabled' }
+        }
+        Mock -CommandName Connect-AzAccount -ModuleName SnapshotVM -MockWith { $global:SnapshotTestConnected = $true }
+    }
+
+    AfterEach {
+        Remove-Variable -Name SnapshotTestConnected -Scope Global -ErrorAction SilentlyContinue
+    }
+
+    It 'returns the account, the tenant and the enabled subscriptions only' {
+        Mock -CommandName Get-AzContext -ModuleName SnapshotVM -MockWith { New-FakeContext }
+        $session = InModuleScope SnapshotVM { Initialize-AzSession }
+        $session.AccountId | Should -BeExactly 'user@example.invalid'
+        $session.TenantId | Should -BeExactly '00000000-0000-0000-0000-000000000009'
+        $session.Subscriptions.Count | Should -Be 2
+        $session.Subscriptions['00000000-0000-0000-0000-000000000002'] | Should -BeExactly 'sub-lab'
+        Should -Invoke Get-AzSubscription -ModuleName SnapshotVM -Times 1 -ParameterFilter { $TenantId -eq '00000000-0000-0000-0000-000000000009' }
+    }
+
+    It 'throws NotConnected without context in non-interactive mode' {
+        Mock -CommandName Get-AzContext -ModuleName SnapshotVM -MockWith { $null }
+        { InModuleScope SnapshotVM { Initialize-AzSession } } | Should -Throw -ExpectedMessage '*Connect-AzAccount*'
+        Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 0
+    }
+
+    It 'connects when interactive' {
+        Mock -CommandName Get-AzContext -ModuleName SnapshotVM -MockWith { if ($global:SnapshotTestConnected) { New-FakeContext } }
+        $session = InModuleScope SnapshotVM { Initialize-AzSession -Interactive }
+        $session.AccountId | Should -BeExactly 'user@example.invalid'
+        Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 1
+    }
+
+    It 'throws a clear message when no subscription is enabled' {
+        Mock -CommandName Get-AzContext -ModuleName SnapshotVM -MockWith { New-FakeContext }
+        Mock -CommandName Get-AzSubscription -ModuleName SnapshotVM -MockWith {
+            [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000003'; Name = 'sub-old'; State = 'Disabled' }
+        }
+        { InModuleScope SnapshotVM { Initialize-AzSession } } | Should -Throw -ExpectedMessage '*user@example.invalid*no enabled subscription*'
+    }
+}

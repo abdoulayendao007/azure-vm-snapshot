@@ -25,6 +25,11 @@
     ConfigTagValueLength    = "Tag '{0}' : la valeur de '{1}' dépasse 256 caractères."
     NameNoRoom              = "Il ne reste aucune place pour le nom du disque dans un nom de snapshot de 80 caractères maximum (Snapshot.NameFormat '{0}', VM '{1}'). Raccourcissez Snapshot.NameFormat."
     NameAllTaken            = "Ces noms de snapshot existent déjà : {0}. Réessayez dans une minute."
+    NotConnected            = "Pas de connexion à Azure. Lancez Connect-AzAccount, puis réessayez."
+    NoSubscription          = "Le compte '{0}' n'a aucun abonnement actif dans le tenant '{1}'."
+    SearchInvalid           = "Recherche '{0}' invalide : au moins 2 caractères, uniquement lettres, chiffres, '.', '_' ou '-'."
+    DiskEphemeral           = "Disque OS éphémère : ignoré (snapshot impossible)."
+    DiskUnmanaged           = "Disque non managé : ignoré."
     TypeBoolean             = '$true ou $false'
     TypeInteger             = "un nombre entier"
     TypeString              = "un texte"
