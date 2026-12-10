@@ -257,6 +257,21 @@ Describe 'Resolve-SnapshotTags' {
         $counter.Calls | Should -Be 2
     }
 
+    It 'PromptValues without a prompt rule add tags or override the other rules' {
+        $config = New-TestConfig -Rules @( @{ Name = 'CreatedBy'; Source = 'Computed'; Value = 'Account' } )
+        $tags = (Resolve-TestTags -Config $config -PromptValues @{ Ticket = 'CHG123'; createdby = 'Alex'; Blank = ' ' }).Tags
+        $tags.Ticket | Should -BeExactly 'CHG123'
+        $tags.CreatedBy | Should -BeExactly 'Alex'
+        $tags.ContainsKey('Blank') | Should -BeFalse
+        { Assert-StrictTagTable -Tag $tags } | Should -Not -Throw
+    }
+
+    It 'rejects a PromptValues tag name or value that Azure would refuse' {
+        $config = New-TestConfig -Rules @()
+        { Resolve-TestTags -Config $config -PromptValues @{ 'a/b' = 'x' } } | Should -Throw -ExpectedMessage '*a/b*'
+        { Resolve-TestTags -Config $config -PromptValues @{ Ticket = ('x' * 257) } } | Should -Throw -ExpectedMessage '*256*'
+    }
+
     It 'prefers PromptValues over the callback' {
         $config = New-TestConfig -Rules @( @{ Name = 'CreatedBy'; Source = 'Prompt' } )
         $callback = { throw 'should not be called' }

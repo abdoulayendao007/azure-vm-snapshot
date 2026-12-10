@@ -20,7 +20,8 @@
     .PARAMETER ConfigPath
         Settings file. Without it: SNAPSHOTVM_CONFIG, then Documents\SnapshotVM\settings.psd1, then the defaults.
     .PARAMETER Tag
-        Values of the tags whose rule has Source = Prompt, for example @{ CreatedBy = 'Alex' }.
+        Tags to set on the snapshots, for example @{ Ticket = 'CHG123' }. They answer the rules with
+        Source = Prompt, and they add a tag or override the value of any other rule.
     .PARAMETER ExcludeTag
         VM tags not to copy on the snapshots for this run, wildcards allowed, for example 'AutoShutdown'.
     .PARAMETER ReportPath
@@ -32,7 +33,7 @@
     .EXAMPLE
         Invoke-SnapshotVM
     .EXAMPLE
-        Invoke-SnapshotVM -VmName vm-app-prod-01 -Tag @{ CreatedBy = 'Alex' } -WhatIf
+        Invoke-SnapshotVM -VmName vm-app-prod-01 -Tag @{ Ticket = 'CHG123' } -WhatIf
     .OUTPUTS
         Parameter mode: one result per disk (VmName, Role, Lun, DiskName, SnapshotName, Status, Message).
     #>
@@ -81,7 +82,10 @@
         $disks = @(Get-VmDiskList -Vm $Vm)
         $tagParameters = @{ Vm = $Vm; Config = $config; Date = $now; PromptValues = $Tag; PromptCallback = $promptCallback; AccountId = $session.AccountId; ExcludeTag = $ExcludeTag }
         $tagResult = Resolve-SnapshotTags @tagParameters
-        if ($tagResult.Missing.Count -gt 0) { throw (Get-SnapshotMessage 'TagsMissing' ($tagResult.Missing -join ', ') $tagResult.Missing[0]) }
+        if ($tagResult.Missing.Count -gt 0) {
+            if ($interactive) { throw (Get-SnapshotMessage 'TagsMissingPrompt' ($tagResult.Missing -join ', ')) }
+            throw (Get-SnapshotMessage 'TagsMissing' ($tagResult.Missing -join ', ') $tagResult.Missing[0])
+        }
         $tags = $tagResult.Tags
 
         # Interactive mode: the tags copied from the VM can be removed before anything is created
@@ -231,8 +235,10 @@
         }
     }
     finally {
+        # A failing restore must never hide the original error
         if ($session.Context) {
-            $null = Set-AzContext -Context $session.Context -Scope Process -WhatIf:$false -Confirm:$false -ErrorAction SilentlyContinue
+            try { $null = Set-AzContext -Context $session.Context -Scope Process -WhatIf:$false -Confirm:$false -ErrorAction Stop }
+            catch { Write-Warning $_.Exception.Message }
         }
     }
 }

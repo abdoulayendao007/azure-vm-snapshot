@@ -5,7 +5,8 @@
     .DESCRIPTION
         Sources: Vm (tag read on the VM, case ignored), Fixed, Prompt, Computed.
         When a VM tag is missing or blank, IfMissing decides: Skip (default), Default, Computed or Prompt.
-        Prompt values come, in order, from -PromptValues, the session cache (AskOncePerSession),
+        -PromptValues (the -Tag of Invoke-SnapshotVM) always win: a key without a prompt rule adds the tag
+        or overrides the value of its rule. Prompt values come, in order, from -PromptValues, the session cache (AskOncePerSession),
         -PromptCallback, then the rule default. A required value still missing is listed in Missing.
         With Tags.CopyAllVmTags, the other VM tags are copied too, except those matching
         Tags.ExcludeVmTags or -ExcludeTag (wildcards allowed, case ignored); the rules win.
@@ -96,6 +97,22 @@
         $tags.Remove($name)
         foreach ($copied in @($fromVm)) { if ($copied -ieq $name) { $null = $fromVm.Remove($copied) } }
         $tags[$name] = [string]$value
+    }
+
+    # Values given explicitly (-Tag) win: a key without a prompt rule adds the tag or overrides the rule's value
+    foreach ($key in @($PromptValues.Keys)) {
+        $name = [string]$key
+        $value = [string]$PromptValues[$key]
+        if ([string]::IsNullOrWhiteSpace($value)) { continue }
+        $value = $value.Trim()
+        if ($name.Length -lt 1 -or $name.Length -gt 512 -or $name -match '[<>%&\\?/]') { throw (Get-SnapshotMessage 'ConfigTagName' $name) }
+        if ($value.Length -gt 256) { throw (Get-SnapshotMessage 'ConfigTagValueLength' $name '-Tag') }
+        # Keep the spelling of the rule when one exists
+        $ruleName = @($Config.Tags.Rules | Where-Object { [string]$_.Name -ieq $name } | ForEach-Object { [string]$_.Name } | Select-Object -First 1)
+        if ($ruleName.Count -gt 0) { $name = $ruleName[0] }
+        $tags.Remove($name)
+        $tags[$name] = $value
+        foreach ($copied in @($fromVm)) { if ($copied -ieq $name) { $null = $fromVm.Remove($copied) } }
     }
 
     return [pscustomobject]@{

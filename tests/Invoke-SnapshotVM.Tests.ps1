@@ -82,7 +82,7 @@ Describe 'Invoke-SnapshotVM' {
     }
 
     It 'creates one snapshot per eligible disk, in the subscription of the VM' {
-        $results = @(Invoke-SnapshotVM -VmName 'vm-app-prod-01' -Tag @{ CreatedBy = 'Alex' } -NoReport)
+        $results = @(Invoke-SnapshotVM -VmName 'vm-app-prod-01' -NoReport)
         @($results | Where-Object { $_.Status -eq 'OK' }).Count | Should -Be 3
         @($results | Where-Object { $_.Status -eq 'Skipped' } | ForEach-Object { $_.DiskName }) | Should -Be @('legacy-vhd')
         Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { $ResourceGroupName -eq 'rg-demo' -and $AsJob }
@@ -105,18 +105,27 @@ Describe 'Invoke-SnapshotVM' {
         $script:SwitchCalls[0].Subscription | Should -BeExactly '00000000-0000-0000-0000-000000000001'
     }
 
-    It 'every Set-AzContext call passes -WhatIf:$false, so that a -WhatIf run reads the right subscription' {
-        # The real Set-AzContext supports -WhatIf: a mock cannot see the preference, so the code is checked
+    It 'every <Command> call passes -WhatIf:$false and -Confirm:$false' -ForEach @(
+        @{ Command = 'Set-AzContext' }
+        @{ Command = 'Connect-AzAccount' }
+        @{ Command = 'New-AzSnapshotConfig' }
+        @{ Command = 'New-AzSnapshot' }
+    ) {
+        # These Az cmdlets support ShouldProcess with ConfirmImpact Medium, like Invoke-SnapshotVM: they would
+        # inherit -WhatIf (and not switch the subscription) or -Confirm (and prompt again, inside a background job).
+        # The decision is taken once by Invoke-SnapshotVM. A mock cannot see the preferences, so the code is checked.
         $moduleFolder = Join-Path -Path (Get-RepoRoot) -ChildPath 'src\SnapshotVM'
         $calls = foreach ($file in (Get-ChildItem -Path $moduleFolder -Recurse -Filter '*.ps1' -File)) {
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$null)
-            $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Set-AzContext' }, $true)
+            $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq $Command }, $true)
         }
         @($calls).Count | Should -BeGreaterThan 0
         foreach ($call in $calls) {
-            $whatIf = @($call.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'WhatIf' })
-            $whatIf.Count | Should -Be 1 -Because $call.Extent.Text
-            [string]$whatIf[0].Argument | Should -BeExactly '$false' -Because $call.Extent.Text
+            foreach ($parameter in 'WhatIf', 'Confirm') {
+                $found = @($call.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq $parameter })
+                $found.Count | Should -Be 1 -Because "$parameter in: $($call.Extent.Text)"
+                [string]$found[0].Argument | Should -BeExactly '$false' -Because $call.Extent.Text
+            }
         }
     }
 
@@ -198,6 +207,21 @@ Describe 'Invoke-SnapshotVM' {
         @($results | Where-Object { $_.Status -eq 'OK' } | ForEach-Object { $_.SnapshotName }) | Should -Match '-\d{4}-\d{2}-\d{2}-\d{4}$'
     }
 
+    It 'treats a "not found" answer of Get-AzSnapshot as a free name' {
+        Mock -CommandName Get-AzSnapshot -ModuleName SnapshotVM -MockWith { throw "ResourceNotFound: The Resource 'Microsoft.Compute/snapshots/$SnapshotName' under resource group 'rg-demo' was not found." }
+        $results = @(Invoke-SnapshotVM -VmName 'vm-app-prod-01' -NoReport)
+        @($results | Where-Object { $_.Status -eq 'OK' }).Count | Should -Be 3
+    }
+
+    It 'reports the disks Failed when the name check is refused, instead of guessing the name is free' {
+        Mock -CommandName Get-AzSnapshot -ModuleName SnapshotVM -MockWith { throw "AuthorizationFailed: no permission to perform action 'Microsoft.Compute/snapshots/read'" }
+        $results = @(Invoke-SnapshotVM -VmName 'vm-app-prod-01' -NoReport)
+        $failed = @($results | Where-Object { $_.Status -eq 'Failed' })
+        $failed.Count | Should -Be 3
+        $failed[0].Message | Should -BeLike '*AuthorizationFailed*'
+        Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 0
+    }
+
     It 'writes the CSV report unless -NoReport' {
         $null = Invoke-SnapshotVM -VmName 'vm-app-prod-01' -Tag @{ CreatedBy = 'Alex' }
         $files = Get-ReportFile
@@ -227,6 +251,30 @@ Describe 'Invoke-SnapshotVM' {
         $script:Answers.Count | Should -Be 0
         Should -Invoke Write-Warning -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Message -like '*51 tags*' }
         Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { $Tag.Count -eq 49 -and -not $Tag.ContainsKey('T01') }
+    }
+
+    It '-Tag adds tags and overrides the computed ones' {
+        $null = Invoke-SnapshotVM -VmName 'vm-app-prod-01' -Tag @{ Ticket = 'CHG123'; CreatedBy = 'Alex' } -NoReport
+        Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { $Tag.Ticket -eq 'CHG123' -and $Tag.CreatedBy -eq 'Alex' -and $Tag.Project -eq 'Demo' }
+    }
+
+    It 'keeps the original error when restoring the Az context fails too' {
+        Mock -CommandName Get-AzVM -ModuleName SnapshotVM -MockWith { throw 'ResourceNotFound' }
+        Mock -CommandName Set-AzContext -ModuleName SnapshotVM -ParameterFilter { $null -ne $Context } -MockWith { throw 'restore failed' }
+        { Invoke-SnapshotVM -VmName 'vm-app-prod-01' -NoReport } | Should -Throw -ExpectedMessage '*ResourceNotFound*'
+    }
+
+    It 'interactive mode reports an empty required value without the -Tag hint of parameter mode' {
+        $configFile = Join-Path -Path $TestDrive -ChildPath 'ticket.psd1'
+        [IO.File]::WriteAllText($configFile, "@{ Tags = @{ Rules = @( @{ Name = 'Ticket'; Source = 'Prompt' } ) } }", (New-Object -TypeName Text.UTF8Encoding -ArgumentList $true))
+        $script:Answers = New-Object -TypeName System.Collections.Queue
+        foreach ($answer in 'app', 'vm-app-prod-01', '', 'n') { $script:Answers.Enqueue($answer) }
+        Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
+        Mock -CommandName Write-Warning -ModuleName SnapshotVM -MockWith { }
+        $null = Invoke-SnapshotVM -ConfigPath $configFile -Force -NoReport
+        $script:Answers.Count | Should -Be 0
+        Should -Invoke Write-Warning -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Message -like '*Ticket*' -and $Message -notlike '*-Tag*' }
+        Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 0
     }
 
     It '-ExcludeTag leaves VM tags out in parameter mode' {

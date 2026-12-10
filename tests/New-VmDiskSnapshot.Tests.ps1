@@ -131,3 +131,19 @@ Describe 'Receive-SnapshotJob' {
         Should -Invoke Remove-Job -ModuleName SnapshotVM -Times 2 -Exactly
     }
 }
+
+Describe 'Receive-SnapshotJob with real background jobs' {
+    It 'reports OK for a job that succeeds and Failed with the message for a job that throws' {
+        $ok = Start-Job -ScriptBlock { 'done' }
+        $ko = Start-Job -ScriptBlock { throw 'Conflict: the snapshot already exists' }
+        $launched = @(
+            [pscustomobject]@{ Job = $ok; Disk = [pscustomobject]@{ Role = 'OS'; Lun = '-'; Name = 'disk-ok' }; SnapshotName = 'Snapshot-disk-ok' }
+            [pscustomobject]@{ Job = $ko; Disk = [pscustomobject]@{ Role = 'Data'; Lun = 0; Name = 'disk-ko' }; SnapshotName = 'Snapshot-disk-ko' }
+        )
+        $results = InModuleScope SnapshotVM -Parameters @{ Launched = $launched } { param($Launched) @(Receive-SnapshotJob -Launched $Launched -VmName 'vm-app-prod-01') }
+        $results[0].Status | Should -BeExactly 'OK'
+        $results[1].Status | Should -BeExactly 'Failed'
+        $results[1].Message | Should -BeLike '*Conflict*'
+        Get-Job -Id $ok.Id, $ko.Id -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+    }
+}

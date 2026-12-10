@@ -22,6 +22,8 @@
         @{ Case = 'regex without capture group';  Expect = 'capture group';          Content = "@{ Environment = @{ Enabled = `$true; Pattern = '-prod' } }" }
         @{ Case = 'unknown UI language';          Expect = 'Ui.Language';            Content = "@{ Ui = @{ Language = 'de' } }" }
         @{ Case = 'unknown CSV delimiter';        Expect = 'Report.Delimiter';       Content = "@{ Report = @{ Delimiter = '|' } }" }
+        @{ Case = 'name ending with a dash';      Expect = 'start with a letter or digit'; Content = "@{ Snapshot = @{ DateFormat = 'yyyy-MM-dd-' } }" }
+        @{ Case = 'name starting with a dot';     Expect = 'start with a letter or digit'; Content = "@{ Snapshot = @{ NameFormat = '.{DiskName}' } }" }
         @{ Case = 'ExcludeVmTags as a number';    Expect = 'Tags.ExcludeVmTags';     Content = '@{ Tags = @{ ExcludeVmTags = 5 } }' }
         @{ Case = 'ExcludeVmTags with a blank';   Expect = 'Tags.ExcludeVmTags';     Content = "@{ Tags = @{ ExcludeVmTags = @('Auto*', ' ') } }" }
     )

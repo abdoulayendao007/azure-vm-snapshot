@@ -25,7 +25,8 @@
     $context = Get-AzContext
     if (-not $context -or -not $context.Account) {
         if (-not $Interactive) { throw (Get-SnapshotMessage 'NotConnected') }
-        Connect-AzAccount -ErrorAction Stop -WarningAction SilentlyContinue | Out-Null
+        # Connect-AzAccount supports ShouldProcess: under -WhatIf it would not sign in
+        Connect-AzAccount -WhatIf:$false -Confirm:$false -ErrorAction Stop -WarningAction SilentlyContinue | Out-Null
         $context = Get-AzContext
         if (-not $context -or -not $context.Account) { throw (Get-SnapshotMessage 'NotConnected') }
     }

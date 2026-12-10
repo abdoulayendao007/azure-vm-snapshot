@@ -29,9 +29,30 @@
 }
 
 function Test-SnapshotExists {
-    # $true when a snapshot of this name already exists in the resource group
+    # $true when a snapshot of this name already exists in the resource group. Only a "not found" answer
+    # means the name is free: any other error (no read permission, throttling, network) is raised, so the
+    # disk is reported Failed with the real cause instead of guessing a name.
     param([string]$ResourceGroupName, [string]$Name)
 
     try { return [bool](Get-AzSnapshot -ResourceGroupName $ResourceGroupName -SnapshotName $Name -ErrorAction Stop) }
-    catch { return $false }
+    catch {
+        if (Test-NotFoundError -ErrorRecord $_) { return $false }
+        throw
+    }
+}
+
+function Test-NotFoundError {
+    # Az errors differ between module versions: an HTTP status 404 or a "not found" code or message
+    param([System.Management.Automation.ErrorRecord]$ErrorRecord)
+
+    $exception = $ErrorRecord.Exception
+    while ($null -ne $exception) {
+        foreach ($status in @($exception.Status, $exception.Response.StatusCode, $exception.StatusCode)) {
+            if ($null -ne $status -and [string]$status -in @('404', 'NotFound')) { return $true }
+        }
+        if ([string]$exception.ErrorCode -match 'NotFound' -or [string]$exception.Body.Code -match 'NotFound') { return $true }
+        if ($exception.Message -match 'ResourceNotFound|NotFound|was not found|could not be found') { return $true }
+        $exception = $exception.InnerException
+    }
+    return $false
 }

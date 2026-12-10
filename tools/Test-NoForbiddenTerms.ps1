@@ -8,8 +8,8 @@
     (lines starting with # and blank lines are skipped; matching ignores case).
     Checks the paths and the content of the files tracked by git:
     - by default, the staged content (what the next commit will contain);
-    - with -AllCommits, the content of every commit in BaseRef..HEAD as well,
-      so that a term added then removed never reaches a public history.
+    - with -AllCommits, the content of every commit in BaseRef..HEAD as well, with the commit messages
+      and the author and committer fields, so that a term added then removed never reaches a public history.
     Untracked and ignored files are never read. Binary files are skipped.
     Matches are reported as <commit>:<path>:<line> (rule #N), never with the matched text.
 
@@ -159,9 +159,25 @@ try {
         }
     }
 
+    # Commit messages and author / committer fields are as public as the files
+    $metadataHits = @(if ($AllCommits) {
+            foreach ($commit in $commits) {
+                $lines = @((ConvertFrom-Utf8 -Bytes (Invoke-GitBytes -Arguments @('show', '-s', '--format=%an%n%ae%n%cn%n%ce%n%B', $commit))) -split "`n")
+                for ($index = 0; $index -lt $lines.Count; $index++) {
+                    $location = if ($index -lt 4) { '(author or committer)' } else { '(commit message)' }
+                    $lineNumber = if ($index -lt 4) { $index + 1 } else { $index - 3 }
+                    for ($rule = 0; $rule -lt $patterns.Count; $rule++) {
+                        if ($patterns[$rule].IsMatch($lines[$index])) {
+                            [pscustomobject]@{ Commit = $commit.Substring(0, 7); Path = $location; Line = $lineNumber; Rule = $rule + 1 }
+                        }
+                    }
+                }
+            }
+        })
+
     # Each (path, blob) pair is read once, even when it appears in many commits
     $seen = @{}
-    $hits = @(foreach ($target in $targets) {
+    $hits = @($metadataHits) + @(foreach ($target in $targets) {
             $key = "$($target.Path)`0$($target.Blob)"
             if ($seen.ContainsKey($key)) { continue }
             $seen[$key] = $true

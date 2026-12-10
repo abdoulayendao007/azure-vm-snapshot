@@ -35,6 +35,8 @@
     }
     if ($settings.Incremental -or $Disk.ForceIncremental) { $configParameters.Incremental = $true }
 
-    $snapshotConfig = New-AzSnapshotConfig @configParameters -ErrorAction Stop
-    return New-AzSnapshot -ResourceGroupName $ResourceGroupName -SnapshotName $Name -Snapshot $snapshotConfig -AsJob -ErrorAction Stop
+    # Invoke-SnapshotVM has already asked (ShouldProcess). Without -Confirm:$false, these cmdlets would inherit
+    # -Confirm and prompt again, the second time inside the background job, where the prompt blocks the job.
+    $snapshotConfig = New-AzSnapshotConfig @configParameters -WhatIf:$false -Confirm:$false -ErrorAction Stop
+    return New-AzSnapshot -ResourceGroupName $ResourceGroupName -SnapshotName $Name -Snapshot $snapshotConfig -AsJob -WhatIf:$false -Confirm:$false -ErrorAction Stop
 }

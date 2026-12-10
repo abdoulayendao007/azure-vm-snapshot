@@ -157,6 +157,14 @@ function Test-SnapshotConfig {
             }
         }
     }
+    # Azure also wants a name that starts with a letter or digit and ends with a letter, digit or '_'
+    if ($errors.Count -eq 0 -and $snap.NameFormat -is [string] -and $snap.DateFormat -is [string] -and $snap.DuplicateTimeFormat -is [string]) {
+        $culture = [Globalization.CultureInfo]::InvariantCulture
+        $sampleName = $snap.NameFormat.Replace('{DiskName}', 'disk1').Replace('{VmName}', 'vm1').Replace('{Date}', $sampleDate.ToString($snap.DateFormat, $culture))
+        foreach ($candidate in @($sampleName, ($sampleName + '-' + $sampleDate.ToString($snap.DuplicateTimeFormat, $culture)))) {
+            if ($candidate -notmatch '^[A-Za-z0-9](.*[A-Za-z0-9_])?$') { $errors.Add((Get-SnapshotMessage 'ConfigNameEnds' $candidate)); break }
+        }
+    }
 
     $null = & $checkType 'Tags.CopyAllVmTags' $Config.Tags.CopyAllVmTags ([bool]) $typeBool
     # ExcludeVmTags: one name or a list of names, wildcards allowed

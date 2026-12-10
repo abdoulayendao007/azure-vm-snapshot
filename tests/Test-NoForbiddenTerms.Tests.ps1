@@ -136,6 +136,22 @@ Describe 'Test-NoForbiddenTerms' {
         $result.Hits[0].Commit | Should -Not -Be 'INDEX'
     }
 
+    It 'AllCommits checks the commit messages and the author and committer fields' {
+        $root = New-TestRepo
+        Invoke-TestGit $root checkout -q -b dev
+        New-Utf8BomFile -Path (Join-Path $root 'e.md') -Content 'clean'
+        Invoke-TestGit $root add -A
+        Invoke-TestGit $root commit -q -m 'Fix the SecretCorp naming'
+        New-Utf8BomFile -Path (Join-Path $root 'f.md') -Content 'clean'
+        Invoke-TestGit $root add -A
+        Invoke-TestGit $root -c 'user.name=secretcorp admin' commit -q -m 'clean message'
+
+        $result = Invoke-Checker $root -AllCommits
+        $result.ExitCode | Should -Be 1
+        @($result.Hits | Where-Object { $_.Path -eq '(commit message)' }).Count | Should -Be 1
+        @($result.Hits | Where-Object { $_.Path -eq '(author or committer)' }).Count | Should -Be 2
+    }
+
     It 'finds its repository by default when started with -File by <Exe>' -ForEach @(
         @{ Exe = 'powershell.exe' }
         @{ Exe = "$env:LOCALAPPDATA\Microsoft\WindowsApps\pwsh.exe" }
