@@ -1,0 +1,10 @@
+# Fichiers locaux, jamais publiés
+.scrub-words.local.txt
+
+# Rapports générés par l'outil
+Rapports/
+*.csv
+
+# Divers
+*.log
+.vscode/
