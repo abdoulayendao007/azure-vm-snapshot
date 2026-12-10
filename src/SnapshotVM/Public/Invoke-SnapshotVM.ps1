@@ -85,6 +85,7 @@
         $tags = $tagResult.Tags
 
         # Interactive mode: the tags copied from the VM can be removed before anything is created
+        $azureTagLimit = 50
         $fromVm = @($tagResult.FromVm)
         if ($interactive -and $fromVm.Count -gt 0) {
             Write-Host (Get-SnapshotMessage 'VmTagsHeader')
@@ -100,10 +101,13 @@
                 }
                 if ($valid) {
                     foreach ($number in $numbers) { $null = $tags.Remove($fromVm[$number - 1]) }
-                    break
+                    if ($tags.Count -le $azureTagLimit) { break }
+                    Write-Warning (Get-SnapshotMessage 'TagLimitPrompt' $tags.Count $azureTagLimit ($tags.Count - $azureTagLimit))
                 }
             }
         }
+        # Azure rejects a resource with more than 50 tags: stop before creating anything
+        if ($tags.Count -gt $azureTagLimit) { throw (Get-SnapshotMessage 'TagLimit' $tags.Count $azureTagLimit ($tags.Count - $azureTagLimit)) }
 
         $snapshotTargetGroup = if ($config.Snapshot.TargetResourceGroup) { [string]$config.Snapshot.TargetResourceGroup } else { [string]$Vm.ResourceGroup }
 

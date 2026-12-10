@@ -47,6 +47,8 @@
     TagsMissing             = "Missing tag values: {0}. Give them with -Tag @{{ {1} = '...' }}."
     VmTagsHeader            = "Tags copied from the VM:"
     PromptRemoveTags        = "Numbers of the tags to remove, separated by spaces (Enter keeps them all)"
+    TagLimit                = "The snapshots would have {0} tags, and Azure accepts {1} at most. Leave out at least {2} VM tag(s) with Tags.ExcludeVmTags in the settings, or with -ExcludeTag."
+    TagLimitPrompt          = "The snapshots would still have {0} tags, and Azure accepts {1} at most: remove at least {2} more."
     PlanHeader              = "VM {0} (resource group {1}, subscription {2}): {3} disk(s), snapshots in '{4}'."
     PlanTags                = "Tags: {0}"
     ConfirmCaption          = "Snapshot of the VM {0}"

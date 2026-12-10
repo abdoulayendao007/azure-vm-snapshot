@@ -8,11 +8,11 @@
 
     # A Resource Graph row, as Search-AzGraph returns it
     function New-GraphRow {
-        param([string]$Name, [string]$SubscriptionId = $script:Sub1)
+        param([string]$Name, [string]$SubscriptionId = $script:Sub1, $Tags = [pscustomobject]@{ Project = 'Demo' })
         [pscustomobject]@{
             name = $Name; resourceGroup = 'rg-demo'; subscriptionId = $SubscriptionId; location = 'canadacentral'
             id = "/subscriptions/$SubscriptionId/resourceGroups/rg-demo/providers/Microsoft.Compute/virtualMachines/$Name"
-            tags = [pscustomobject]@{ Project = 'Demo' }; vmSize = 'Standard_B2s'; osType = 'Linux'; powerState = 'PowerState/running'
+            tags = $Tags; vmSize = 'Standard_B2s'; osType = 'Linux'; powerState = 'PowerState/running'
         }
     }
 
@@ -25,6 +25,13 @@
     function New-FakeAzVm {
         param([object[]]$DataDisks = @((New-ManagedDisk -Lun 0 -Name 'data-a'), (New-ManagedDisk -Lun 1 -Name 'data-b'), [pscustomobject]@{ Lun = 2; Name = 'legacy-vhd'; ManagedDisk = $null }))
         [pscustomobject]@{ StorageProfile = [pscustomobject]@{ OsDisk = (New-ManagedDisk -Lun 0 -Name 'vm-app-prod-01-osdisk'); DataDisks = $DataDisks } }
+    }
+
+    # A VM with 49 tags: with CreatedBy, CreatedOn and ExpiresOn, the snapshot would have 52
+    function New-ManyTagsRow {
+        $tags = @{}
+        foreach ($i in 1..49) { $tags['T{0:D2}' -f $i] = 'x' }
+        [pscustomobject]@{ Data = @(New-GraphRow -Name 'vm-app-prod-01' -Tags $tags); SkipToken = $null }
     }
 
     function Get-ReportFile { @(Get-ChildItem -Path $documents -Recurse -Filter '*.csv' -File) }
@@ -196,6 +203,30 @@ Describe 'Invoke-SnapshotVM' {
         $files = Get-ReportFile
         $files.Count | Should -Be 1
         @(Import-Csv -Path $files[0].FullName).Count | Should -Be 4
+    }
+
+    It 'fails before any creation when the snapshot would have more than 50 tags' {
+        Mock -CommandName Search-AzGraph -ModuleName SnapshotVM -MockWith { New-ManyTagsRow }
+        { Invoke-SnapshotVM -VmName 'vm-app-prod-01' -NoReport } | Should -Throw -ExpectedMessage '*52 tags*50*ExcludeVmTags*'
+        Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 0
+    }
+
+    It '-ExcludeTag can bring the tags under the Azure limit' {
+        Mock -CommandName Search-AzGraph -ModuleName SnapshotVM -MockWith { New-ManyTagsRow }
+        $null = Invoke-SnapshotVM -VmName 'vm-app-prod-01' -ExcludeTag 'T0*' -NoReport
+        Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { $Tag.Count -eq 43 }
+    }
+
+    It 'interactive mode asks again until the tags are under the Azure limit' {
+        Mock -CommandName Search-AzGraph -ModuleName SnapshotVM -MockWith { New-ManyTagsRow }
+        $script:Answers = New-Object -TypeName System.Collections.Queue
+        foreach ($answer in 'app', 'vm-app-prod-01', '1', '2 3', 'n') { $script:Answers.Enqueue($answer) }
+        Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
+        Mock -CommandName Write-Warning -ModuleName SnapshotVM -MockWith { }
+        $null = Invoke-SnapshotVM -Force -NoReport
+        $script:Answers.Count | Should -Be 0
+        Should -Invoke Write-Warning -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Message -like '*51 tags*' }
+        Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { $Tag.Count -eq 49 -and -not $Tag.ContainsKey('T01') }
     }
 
     It '-ExcludeTag leaves VM tags out in parameter mode' {
