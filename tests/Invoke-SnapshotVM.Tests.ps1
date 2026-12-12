@@ -311,8 +311,31 @@ Describe 'Invoke-SnapshotVM' {
         foreach ($answer in '', 'app', '', '') { $script:Answers.Enqueue($answer) }
         Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
         $null = Invoke-SnapshotVM -NoReport
-        Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -like '*vm-app-prod-01*Standard_B2s*Linux*4 disk(s)*' }
-        Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -like '*Tags: Project=Demo' }
+        Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -eq ' vm-app-prod-01 ' -and $BackgroundColor -eq 'DarkBlue' }
+        Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -like '*Size / OS*: Standard_B2s / Linux' }
+        Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -like '*Disks*: 1 OS + 3 data' }
+        Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -like '*Tags*: Project=Demo' }
+    }
+
+    It 'shows the type, the expiry date, one tag per line and the disks with LUN, size and SKU before creating' {
+        $null = Invoke-SnapshotVM -VmName 'vm-app-prod-01' -NoReport -WhatIf
+        Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -like '*Type*: Full' }
+        Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -match 'Expiry date\s*: \d{4}-\d{2}-\d{2}$' }
+        Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -match '^\s+Project\s+: Demo$' }
+        Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -like '*`[Data LUN 0`] data-a (64 GB, Premium_LRS) -> Snapshot-data-a-*' }
+    }
+
+    It 'shows the summary in color with the number of failures' {
+        Mock -CommandName New-AzSnapshot -ModuleName SnapshotVM -MockWith { if ($SnapshotName -like '*data-b*') { throw 'Conflict' } else { [pscustomobject]@{ Id = 1; Name = $SnapshotName; State = 'Completed' } } }
+        $null = Invoke-SnapshotVM -VmName 'vm-app-prod-01' -NoReport
+        Should -Invoke Write-Host -ModuleName SnapshotVM -Times 2 -Exactly -ParameterFilter { "$Object" -like '`[OK*' -and $ForegroundColor -eq 'Green' }
+        Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -like '`[Failed*data-b*' -and $ForegroundColor -eq 'Red' }
+        Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -eq '1 snapshot(s) failed.' -and $ForegroundColor -eq 'Red' }
+    }
+
+    It 'says that every snapshot was created when nothing failed' {
+        $null = Invoke-SnapshotVM -VmName 'vm-app-prod-01' -NoReport
+        Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -eq 'All snapshots were created.' -and $ForegroundColor -eq 'Green' }
     }
 
     Context 'choice of the subscriptions' {
@@ -389,7 +412,8 @@ Describe 'Invoke-SnapshotVM' {
 
         It '-WhatIf shows only the tags of the rules in the plan and creates nothing' {
             $null = Invoke-SnapshotVM -VmName 'vm-app-prod-01' -ConfigPath $script:NoCopyConfig -NoReport -WhatIf
-            Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -like '*CreatedBy=*' -and "$Object" -notlike '*Project*' }
+            Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -like '*CreatedBy*: user@example.invalid' }
+            Should -Invoke Write-Host -ModuleName SnapshotVM -Times 0 -ParameterFilter { "$Object" -like '*Project*' }
             Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 0
         }
 

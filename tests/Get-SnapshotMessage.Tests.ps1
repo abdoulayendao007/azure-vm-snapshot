@@ -5,6 +5,11 @@
 }
 
 Describe 'Get-SnapshotMessage' {
+    It 'writes the disk size unit of each language' {
+        InModuleScope SnapshotVM { Set-SnapshotLanguage -Language 'fr'; Get-SnapshotMessage 'DiskSize' 64 } | Should -BeExactly '64 Go'
+        InModuleScope SnapshotVM { Set-SnapshotLanguage -Language 'en'; Get-SnapshotMessage 'DiskSize' 64 } | Should -BeExactly '64 GB'
+    }
+
     It 'returns the French text when the language is fr' {
         $text = InModuleScope SnapshotVM {
             Set-SnapshotLanguage -Language fr

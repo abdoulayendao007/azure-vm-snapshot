@@ -36,6 +36,7 @@
         Pattern = '(?i)-(prod|acc|dev)(-|$)' # the first capture group is looked up in Map
         Map     = @{ prod = 'Production'; acc = 'Acceptance'; dev = 'Development' }
         Default = 'Unknown'                  # value when the pattern does not match
+        Colors  = @{ Production = 'Red'; Acceptance = 'Yellow'; Development = 'Cyan' }  # console color of each environment in the VM list (others: Gray)
     }
 
     Report = @{

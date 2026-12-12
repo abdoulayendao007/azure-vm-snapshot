@@ -139,6 +139,8 @@ function Get-ComputedTagValue {
         'ResourceGroup' { [string]$Vm.ResourceGroup }
         'SubscriptionName' { [string]$Vm.SubscriptionName }
     }
+    # Map gives a label to some values (for example a region name); Format applies to the others
+    if ($Rule.Map -is [hashtable] -and -not [string]::IsNullOrEmpty($value) -and $Rule.Map.ContainsKey($value)) { return [string]$Rule.Map[$value] }
     if ($Rule.Format -and -not [string]::IsNullOrEmpty($value)) { $value = $Rule.Format -f $value }
     return [string]$value
 }

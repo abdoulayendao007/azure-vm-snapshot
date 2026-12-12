@@ -50,8 +50,8 @@
             # Copié de la VM ; sinon déduit du nom de la VM (voir Environment)
             @{ Name = 'Environnement';    Source = 'Vm';       IfMissing = 'Computed'; Value = 'Environment' }
 
-            # Calculé depuis la région de la VM, par exemple 'Azure canadacentral'
-            @{ Name = 'Localisation';     Source = 'Computed'; Value = 'Location'; Format = 'Azure {0}' }
+            # Calculé depuis la région de la VM : libellé de Map s'il existe, sinon Format (par exemple 'Azure westeurope')
+            @{ Name = 'Localisation';     Source = 'Computed'; Value = 'Location'; Map = @{ canadacentral = 'Azure Canada Central'; westeurope = 'Azure West Europe' }; Format = 'Azure {0}' }
 
             # Copié de la VM (tag 'CostCenter') ; valeur par défaut s'il manque
             @{ Name = 'CentreDeCout';     Source = 'Vm';       VmTag = 'CostCenter'; IfMissing = 'Default'; Default = 'A definir' }
@@ -69,6 +69,7 @@
         Pattern = '(?i)-(prod|acc|dev)(-|$)' # le premier groupe de capture est cherché dans Map
         Map     = @{ prod = 'Production'; acc = 'Acceptation'; dev = 'Developpement' }
         Default = 'Inconnu'                  # valeur si le motif ne correspond pas
+        Colors  = @{ Production = 'Red'; Acceptation = 'Yellow'; Developpement = 'Cyan' }  # couleur de chaque environnement dans la liste des VM (les autres : Gray)
     }
 
     Report = @{

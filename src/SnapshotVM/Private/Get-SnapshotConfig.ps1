@@ -77,7 +77,7 @@ function Merge-SnapshotConfig {
         [System.Collections.Generic.List[string]]$UnknownKeys
     )
 
-    $replaceWhole = @('Environment.Map')
+    $replaceWhole = @('Environment.Map', 'Environment.Colors')
     $result = Copy-ConfigValue -Value $Base
     foreach ($key in $Override.Keys) {
         $fullName = if ($Path) { "$Path.$key" } else { [string]$key }
@@ -200,6 +200,12 @@ function Test-SnapshotConfig {
         $null = & $checkType 'Environment.Map' $environment.Map ([hashtable]) $typeTable
     }
     $null = & $checkType 'Environment.Default' $environment.Default ([string]) $typeString
+    if ((& $checkType 'Environment.Colors' $environment.Colors ([hashtable]) $typeTable)) {
+        $consoleColors = [enum]::GetNames([ConsoleColor])
+        foreach ($color in $environment.Colors.Values) {
+            if ($color -isnot [string] -or $consoleColors -notcontains $color) { $errors.Add((Get-SnapshotMessage 'ConfigColor' $color ($consoleColors -join ', '))) }
+        }
+    }
 
     $null = & $checkType 'Report.Enabled' $Config.Report.Enabled ([bool]) $typeBool
     $null = & $checkChoice 'Report.Delimiter' $Config.Report.Delimiter @('auto', ',', ';')
@@ -215,7 +221,7 @@ function Test-SnapshotTagRules {
     param([object[]]$Rules)
 
     $errors = New-Object -TypeName 'System.Collections.Generic.List[string]'
-    $allowedKeys = @('Name', 'Source', 'VmTag', 'Value', 'Format', 'IfMissing', 'Default', 'Required', 'AskOncePerSession')
+    $allowedKeys = @('Name', 'Source', 'VmTag', 'Value', 'Format', 'Map', 'IfMissing', 'Default', 'Required', 'AskOncePerSession')
     $sources = @('Vm', 'Fixed', 'Prompt', 'Computed')
     $ifMissingValues = @('Prompt', 'Default', 'Computed', 'Skip')
     $computedValues = @('Today', 'Expiry', 'Account', 'Environment', 'Location', 'VmName', 'ResourceGroup', 'SubscriptionName')
@@ -276,6 +282,15 @@ function Test-SnapshotTagRules {
             $errors.Add((Get-SnapshotMessage 'ConfigRuleNotApplicable' $name 'Value' 'Source = Fixed, Source = Computed, IfMissing = Computed'))
         }
 
+        if ($null -ne $rule.Map) {
+            if (-not $needsComputed) { $errors.Add((Get-SnapshotMessage 'ConfigRuleNotApplicable' $name 'Map' 'Source = Computed, IfMissing = Computed')) }
+            elseif ($rule.Map -isnot [hashtable]) { $errors.Add((Get-SnapshotMessage 'ConfigInvalidType' "$name.Map" (Get-SnapshotMessage 'TypeTable'))) }
+            else {
+                foreach ($label in $rule.Map.Values) {
+                    if ($label -isnot [string] -or $label.Length -gt 256) { $errors.Add((Get-SnapshotMessage 'ConfigTagValueLength' $name 'Map')); break }
+                }
+            }
+        }
         if ($null -ne $rule.Format -and ($rule.Format -isnot [string] -or $rule.Format -notmatch '\{0\}')) {
             $errors.Add((Get-SnapshotMessage 'ConfigRuleFormat' $name $rule.Format))
         }

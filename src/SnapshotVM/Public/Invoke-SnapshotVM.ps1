@@ -63,6 +63,15 @@
     $session = Initialize-AzSession -Interactive:$interactive -TenantId $TenantId
     Write-Host (Get-SnapshotMessage 'Connected' $session.AccountId $session.Subscriptions.Count)
 
+    # Writes the lines of Format-VmCandidate, or any text in a color
+    $writeLine = {
+        param($Text, [string]$ForegroundColor, [string]$BackgroundColor)
+        $hostParameters = @{ Object = [string]$Text }
+        if ($ForegroundColor) { $hostParameters.ForegroundColor = $ForegroundColor }
+        if ($BackgroundColor) { $hostParameters.BackgroundColor = $BackgroundColor }
+        Write-Host @hostParameters
+    }
+
     $promptCallback = $null
     if ($interactive) {
         $promptCallback = {
@@ -135,13 +144,32 @@
         }
         $plan = @($plan)
 
+        # Everything that will be created, checked before the confirmation
+        $culture = [Globalization.CultureInfo]::InvariantCulture
+        $planLabels = @{}
+        foreach ($key in 'BlockSubscription', 'PlanGroup', 'PlanType', 'PlanExpiry', 'BlockTags', 'BlockDisks') { $planLabels[$key] = Get-SnapshotMessage $key }
+        $planWidth = (@($planLabels.Values) | Measure-Object -Property Length -Maximum).Maximum
+        $planLine = { param([string]$Key, [string]$Value) Write-Host ('  {0} : {1}' -f $planLabels[$Key].PadRight($planWidth), $Value).TrimEnd() }
+        $forced = @($plan | Where-Object { $_.Name -and $_.Disk.ForceIncremental }).Count -gt 0
+        $type = if ($config.Snapshot.Incremental) { 'TypeIncremental' } elseif ($forced) { 'TypeMixed' } else { 'TypeFull' }
+
         Write-Host ''
-        Write-Host (Get-SnapshotMessage 'PlanHeader' $Vm.Name $Vm.ResourceGroup $Vm.SubscriptionName $disks.Count $snapshotTargetGroup)
+        & $writeLine (Get-SnapshotMessage 'PlanTitle' $Vm.Name) 'Cyan'
+        & $planLine 'BlockSubscription' $Vm.SubscriptionName
+        & $planLine 'PlanGroup' $snapshotTargetGroup
+        & $planLine 'PlanType' (Get-SnapshotMessage $type)
+        & $planLine 'PlanExpiry' $now.AddDays($config.Snapshot.RetentionDays).ToString($config.Snapshot.DateFormat, $culture)
+        & $planLine 'BlockTags' ''
+        $tagWidth = (@($tags.Keys) | Measure-Object -Property Length -Maximum).Maximum
+        foreach ($tagName in @($tags.Keys | Sort-Object)) { Write-Host ('     {0} : {1}' -f ([string]$tagName).PadRight($tagWidth), $tags[$tagName]) }
+        & $planLine 'BlockDisks' ''
         foreach ($item in $plan) {
-            $detail = if ($item.Disk.Skip) { Get-SnapshotMessage $item.Disk.SkipReason } elseif ($item.Error) { $item.Error } else { $item.Name }
-            Write-Host ('  {0,-4} {1} -> {2}' -f $item.Disk.Role, $item.Disk.Name, $detail)
+            $disk = $item.Disk
+            $where = '     [{0,-4} LUN {1}] {2}' -f $disk.Role, $disk.Lun, $disk.Name
+            if ($disk.Skip) { & $writeLine ('{0} : {1}' -f $where, (Get-SnapshotMessage $disk.SkipReason)) 'Yellow' }
+            elseif ($item.Error) { & $writeLine ('{0} : {1}' -f $where, $item.Error) 'Red' }
+            else { Write-Host ('{0} ({1}, {2}) -> {3}' -f $where, (Get-SnapshotMessage 'DiskSize' $disk.SizeGB), $disk.Sku, $item.Name) }
         }
-        Write-Host ('  ' + (Get-SnapshotMessage 'PlanTags' ((@($tags.Keys | Sort-Object) | ForEach-Object { '{0}={1}' -f $_, $tags[$_] }) -join '; ')))
 
         $toCreate = @($plan | Where-Object { $_.Name })
         if ($interactive -and -not $Force -and -not $WhatIfPreference -and $toCreate.Count -gt 0) {
@@ -178,9 +206,16 @@
 
         # One line per result: Format-Table would cut long names and hide the status
         Write-Host ''
+        & $writeLine (Get-SnapshotMessage 'SummaryTitle') 'Cyan'
+        $statusColors = @{ OK = 'Green'; Failed = 'Red'; Skipped = 'Yellow' }
         foreach ($result in $results) {
-            Write-Host ('  [{0}] {1} -> {2} {3}' -f $result.Status, $result.DiskName, $result.SnapshotName, $result.Message)
+            $shown = if ($result.SnapshotName) { $result.SnapshotName } else { $result.DiskName }
+            & $writeLine ('[{0}] {1,-4} LUN {2} : {3}' -f $result.Status, $result.Role, $result.Lun, $shown) $statusColors[[string]$result.Status]
+            if ($result.Message) { & $writeLine ('         {0}' -f $result.Message) $statusColors[[string]$result.Status] }
         }
+        $failedCount = @($results | Where-Object { $_.Status -eq 'Failed' }).Count
+        if ($failedCount -gt 0) { & $writeLine (Get-SnapshotMessage 'SummaryFailed' $failedCount) 'Red' }
+        elseif (@($results | Where-Object { $_.Status -eq 'OK' }).Count -gt 0) { & $writeLine (Get-SnapshotMessage 'SummaryAllOk') 'Green' }
 
         if ($config.Report.Enabled -and -not $NoReport -and $results.Count -gt 0) {
             $reportParameters = @{ Results = $results.ToArray(); VmName = $Vm.Name; Config = $config; Date = $now }
@@ -244,8 +279,10 @@
 
             Write-Host (Get-SnapshotMessage 'VmListHeader' $found.Count)
             foreach ($candidate in $found) {
-                foreach ($line in (Format-VmCandidate -Vm $candidate -Config $config)) { Write-Host $line }
+                Write-Host ''
+                foreach ($line in (Format-VmCandidate -Vm $candidate -Config $config)) { & $writeLine $line.Text $line.ForegroundColor $line.BackgroundColor }
             }
+            Write-Host ''
 
             $chosen = ([string](Read-Host -Prompt (Get-SnapshotMessage 'PromptVmName'))).Trim()
             if (-not $chosen) { continue }

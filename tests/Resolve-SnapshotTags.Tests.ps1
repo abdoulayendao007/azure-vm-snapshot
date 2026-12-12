@@ -213,6 +213,15 @@ Describe 'Resolve-SnapshotTags' {
         @($fromVm).Count | Should -Be 0
     }
 
+    It 'Map gives the label of a computed value, and Format applies to the others' {
+        $rule = @{ Name = 'Region'; Source = 'Computed'; Value = 'Location'; Map = @{ canadacentral = 'Azure Canada Central' }; Format = 'Azure {0}' }
+        $config = New-TestConfig -Rules @( $rule )
+        (Resolve-TestTags -Config $config).Tags.Region | Should -BeExactly 'Azure Canada Central'
+        $other = New-TestVm
+        $other.Location = 'westeurope'
+        (Resolve-TestTags -Config $config -Vm $other).Tags.Region | Should -BeExactly 'Azure westeurope'
+    }
+
     It 'CopyAllVmTags copies them, and the rules win' {
         $config = New-TestConfig -CopyAll $true -Rules @( @{ Name = 'Project'; Source = 'Fixed'; Value = 'Override' } )
         $tags = (Resolve-TestTags -Config $config -Vm (New-TestVm -Tags @{ project = 'Demo'; Unrelated = 'x' })).Tags
