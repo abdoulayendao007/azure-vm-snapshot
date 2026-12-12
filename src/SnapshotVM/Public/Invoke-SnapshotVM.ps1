@@ -3,7 +3,7 @@
     .SYNOPSIS
         Creates a snapshot of every disk (OS and data) of an Azure VM.
     .DESCRIPTION
-        Without -VmName, runs interactively: search by part of the name, choice by full name,
+        Without -VmName, runs interactively: choice of the subscriptions (Enter for all), search by part of the name, choice by full name,
         tags copied from the VM that can be removed by number, confirmation, then another VM if wanted.
         With -VmName, runs without any question: the name must match exactly (case ignored),
         and the tag values to type are given with -Tag.
@@ -17,6 +17,8 @@
         Subscription of the VM, when the same name exists in several subscriptions.
     .PARAMETER ResourceGroupName
         Resource group of the VM, when the same name exists in several resource groups.
+    .PARAMETER TenantId
+        Tenant to work in (ID or domain). Interactive mode signs in to it when the current connection is on another tenant.
     .PARAMETER ConfigPath
         Settings file. Without it: SNAPSHOTVM_CONFIG, then Documents\SnapshotVM\settings.psd1, then the defaults.
     .PARAMETER Tag
@@ -44,6 +46,7 @@
         [Parameter(Position = 0)][string]$VmName,
         [string]$SubscriptionId,
         [string]$ResourceGroupName,
+        [string]$TenantId,
         [string]$ConfigPath,
         [hashtable]$Tag = @{},
         [string[]]$ExcludeTag = @(),
@@ -57,7 +60,7 @@
     if ($usedConfig) { Write-Host (Get-SnapshotMessage 'ConfigUsed' $usedConfig) } else { Write-Host (Get-SnapshotMessage 'ConfigDefaults') }
 
     $interactive = [string]::IsNullOrWhiteSpace($VmName)
-    $session = Initialize-AzSession -Interactive:$interactive
+    $session = Initialize-AzSession -Interactive:$interactive -TenantId $TenantId
     Write-Host (Get-SnapshotMessage 'Connected' $session.AccountId $session.Subscriptions.Count)
 
     $promptCallback = $null
@@ -196,10 +199,46 @@
             return
         }
 
+        # Subscriptions to search in, chosen by number among those the account can access (Enter for all)
+        $subscriptionList = @($session.Subscriptions.GetEnumerator() | Sort-Object -Property Value, Key)
+        $chooseSubscriptions = {
+            param([string[]]$Current)
+            if ($subscriptionList.Count -le 1) { return @($subscriptionList | ForEach-Object { [string]$_.Key }) }
+            Write-Host ''
+            Write-Host (Get-SnapshotMessage 'SubscriptionListHeader')
+            for ($i = 0; $i -lt $subscriptionList.Count; $i++) { Write-Host ('  {0}. {1}' -f ($i + 1), $subscriptionList[$i].Value) }
+            $prompt = if ($Current) { Get-SnapshotMessage 'PromptSubscriptionsKeep' ((@($Current | ForEach-Object { $session.Subscriptions[$_] })) -join ', ') } else { Get-SnapshotMessage 'PromptSubscriptions' }
+            while ($true) {
+                $tokens = @(([string](Read-Host -Prompt $prompt)) -split '[\s,;]+' | Where-Object { $_ })
+                if ($tokens.Count -eq 0) {
+                    if ($Current) { return $Current }
+                    return @($subscriptionList | ForEach-Object { [string]$_.Key })
+                }
+                $chosenIds = New-Object -TypeName 'System.Collections.Generic.List[string]'
+                $valid = $true
+                foreach ($token in $tokens) {
+                    $number = 0
+                    if ([int]::TryParse($token, [ref]$number) -and $number -ge 1 -and $number -le $subscriptionList.Count) {
+                        $id = [string]$subscriptionList[$number - 1].Key
+                        if (-not $chosenIds.Contains($id)) { $chosenIds.Add($id) }
+                    }
+                    else { Write-Warning (Get-SnapshotMessage 'InvalidNumber' $token); $valid = $false; break }
+                }
+                if ($valid) { return $chosenIds.ToArray() }
+            }
+        }
+        $showScope = {
+            param([string[]]$Ids)
+            if ($Ids.Count -eq $subscriptionList.Count) { Write-Host (Get-SnapshotMessage 'SearchScopeAll' $Ids.Count) }
+            else { Write-Host (Get-SnapshotMessage 'SearchScope' ((@($Ids | ForEach-Object { $session.Subscriptions[$_] })) -join ', ')) }
+        }
+        $selectedIds = @(& $chooseSubscriptions $null)
+        & $showScope $selectedIds
+
         while ($true) {
             $search = [string](Read-Host -Prompt (Get-SnapshotMessage 'PromptSearch'))
             if ([string]::IsNullOrWhiteSpace($search)) { break }
-            try { $found = @(Find-VmByName -Pattern $search.Trim() -Session $session -Mode $config.Search.Mode) }
+            try { $found = @(Find-VmByName -Pattern $search.Trim() -Session $session -Mode $config.Search.Mode -SubscriptionId $selectedIds) }
             catch { Write-Warning $_.Exception.Message; continue }
             if ($found.Count -eq 0) { Write-Host (Get-SnapshotMessage 'NoVmFound' $search.Trim()); continue }
 
@@ -232,6 +271,8 @@
 
             $again = [string](Read-Host -Prompt (Get-SnapshotMessage 'AnotherVm'))
             if ($again.Trim() -notmatch '^(y|yes|o|oui)$') { break }
+            $selectedIds = @(& $chooseSubscriptions $selectedIds)
+            & $showScope $selectedIds
         }
     }
     finally {

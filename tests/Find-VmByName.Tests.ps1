@@ -89,6 +89,14 @@ Describe 'Find-VmByName' {
         Should -Invoke Search-AzGraph -ModuleName SnapshotVM -Times 1 -ParameterFilter { $Query -match [regex]::Escape('diskCount = 1 + coalesce(array_length(properties.storageProfile.dataDisks), 0)') }
     }
 
+    It 'searches only in the given subscriptions of the session' {
+        $null = InModuleScope SnapshotVM -Parameters @{ Session = (New-TestSession -Count 3) } {
+            param($Session)
+            Find-VmByName -Pattern 'app' -Session $Session -SubscriptionId @('00000000-0000-0000-0000-000000000002', '99999999-0000-0000-0000-000000000000')
+        }
+        Should -Invoke Search-AzGraph -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { @($Subscription).Count -eq 1 -and $Subscription[0] -eq '00000000-0000-0000-0000-000000000002' }
+    }
+
     It 'reads responses that have no Data property' {
         Mock -CommandName Search-AzGraph -ModuleName SnapshotVM -MockWith { New-GraphRow -Name 'vm-b'; New-GraphRow -Name 'vm-a' }
         @((Find-TestVm -Pattern 'vm') | ForEach-Object { $_.Name }) | Should -Be @('vm-a', 'vm-b')

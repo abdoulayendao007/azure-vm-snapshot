@@ -6,6 +6,8 @@
         One query per batch of 1000 subscriptions (the Resource Graph limit), following SkipToken.
         Resource Graph applies RBAC: only the VMs the account can read are returned.
         The text is limited to letters, digits, '.', '_' and '-', which also keeps the query safe.
+    .PARAMETER SubscriptionId
+        Limits the search to these subscriptions of the session.
     .PARAMETER Mode
         Contains (like the portal filter), StartsWith or EndsWith. Case is ignored.
     .OUTPUTS
@@ -17,7 +19,8 @@
     param(
         [Parameter(Mandatory = $true)][string]$Pattern,
         [Parameter(Mandatory = $true)][pscustomobject]$Session,
-        [ValidateSet('Contains', 'StartsWith', 'EndsWith')][string]$Mode = 'Contains'
+        [ValidateSet('Contains', 'StartsWith', 'EndsWith')][string]$Mode = 'Contains',
+        [string[]]$SubscriptionId
     )
 
     if ($Pattern -notmatch '^[A-Za-z0-9._-]{2,}$') { throw (Get-SnapshotMessage 'SearchInvalid' $Pattern) }
@@ -35,7 +38,9 @@ Resources
 | order by name asc
 "@
 
-    $subscriptionIds = @($Session.Subscriptions.Keys)
+    # -SubscriptionId narrows the search to some subscriptions of the session, never beyond it
+    $subscriptionIds = @($Session.Subscriptions.Keys | Where-Object { -not $SubscriptionId -or $SubscriptionId -contains $_ })
+    if ($subscriptionIds.Count -eq 0) { return @() }
     $rows = New-Object -TypeName System.Collections.Generic.List[object]
     for ($start = 0; $start -lt $subscriptionIds.Count; $start += 1000) {
         $end = [Math]::Min($start + 999, $subscriptionIds.Count - 1)

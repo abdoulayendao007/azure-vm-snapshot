@@ -4,6 +4,7 @@
         @{ Stub = 'Get-AzSubscription'; Module = 'Az.Accounts' }
         @{ Stub = 'Connect-AzAccount'; Module = 'Az.Accounts' }
         @{ Stub = 'Set-AzContext'; Module = 'Az.Accounts' }
+        @{ Stub = 'Update-AzConfig'; Module = 'Az.Accounts' }
         @{ Stub = 'Search-AzGraph'; Module = 'Az.ResourceGraph' }
         @{ Stub = 'Get-AzVM'; Module = 'Az.Compute' }
         @{ Stub = 'Get-AzDisk'; Module = 'Az.Compute' }

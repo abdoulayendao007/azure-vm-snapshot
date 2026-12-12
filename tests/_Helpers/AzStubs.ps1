@@ -23,6 +23,12 @@ function global:Connect-AzAccount {
     throw 'Connect-AzAccount is not mocked in this test.'
 }
 
+function global:Update-AzConfig {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param([bool]$EnableLoginByWam, [string]$LoginExperienceV2, [string]$Scope)
+    throw 'Update-AzConfig is not mocked in this test.'
+}
+
 function global:Set-AzContext {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param($Context, [string]$Subscription, [string]$Tenant, [string]$Scope)

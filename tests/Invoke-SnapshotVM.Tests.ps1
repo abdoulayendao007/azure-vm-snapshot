@@ -108,6 +108,7 @@ Describe 'Invoke-SnapshotVM' {
     It 'every <Command> call passes -WhatIf:$false and -Confirm:$false' -ForEach @(
         @{ Command = 'Set-AzContext' }
         @{ Command = 'Connect-AzAccount' }
+        @{ Command = 'Update-AzConfig' }
         @{ Command = 'New-AzSnapshotConfig' }
         @{ Command = 'New-AzSnapshot' }
     ) {
@@ -244,7 +245,7 @@ Describe 'Invoke-SnapshotVM' {
     It 'interactive mode asks again until the tags are under the Azure limit' {
         Mock -CommandName Search-AzGraph -ModuleName SnapshotVM -MockWith { New-ManyTagsRow }
         $script:Answers = New-Object -TypeName System.Collections.Queue
-        foreach ($answer in 'app', 'vm-app-prod-01', '1', '2 3', 'n') { $script:Answers.Enqueue($answer) }
+        foreach ($answer in '', 'app', 'vm-app-prod-01', '1', '2 3', 'n') { $script:Answers.Enqueue($answer) }
         Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
         Mock -CommandName Write-Warning -ModuleName SnapshotVM -MockWith { }
         $null = Invoke-SnapshotVM -Force -NoReport
@@ -268,7 +269,7 @@ Describe 'Invoke-SnapshotVM' {
         $configFile = Join-Path -Path $TestDrive -ChildPath 'ticket.psd1'
         [IO.File]::WriteAllText($configFile, "@{ Tags = @{ Rules = @( @{ Name = 'Ticket'; Source = 'Prompt' } ) } }", (New-Object -TypeName Text.UTF8Encoding -ArgumentList $true))
         $script:Answers = New-Object -TypeName System.Collections.Queue
-        foreach ($answer in 'app', 'vm-app-prod-01', '', 'n') { $script:Answers.Enqueue($answer) }
+        foreach ($answer in '', 'app', 'vm-app-prod-01', '', 'n') { $script:Answers.Enqueue($answer) }
         Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
         Mock -CommandName Write-Warning -ModuleName SnapshotVM -MockWith { }
         $null = Invoke-SnapshotVM -ConfigPath $configFile -Force -NoReport
@@ -284,7 +285,7 @@ Describe 'Invoke-SnapshotVM' {
 
     It 'interactive mode removes the VM tags chosen by number, after an invalid answer' {
         $script:Answers = New-Object -TypeName System.Collections.Queue
-        foreach ($answer in 'app', 'vm-app-prod-01', 'x', '1', 'n') { $script:Answers.Enqueue($answer) }
+        foreach ($answer in '', 'app', 'vm-app-prod-01', 'x', '1', 'n') { $script:Answers.Enqueue($answer) }
         Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
         Mock -CommandName Write-Warning -ModuleName SnapshotVM -MockWith { }
         $null = Invoke-SnapshotVM -Force -NoReport
@@ -295,7 +296,7 @@ Describe 'Invoke-SnapshotVM' {
 
     It 'interactive mode asks for the VM by its full name and keeps the VM tags on Enter' {
         $script:Answers = New-Object -TypeName System.Collections.Queue
-        foreach ($answer in 'app', 'vm-app-prod-01', '', 'n') { $script:Answers.Enqueue($answer) }
+        foreach ($answer in '', 'app', 'vm-app-prod-01', '', 'n') { $script:Answers.Enqueue($answer) }
         Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
         $null = Invoke-SnapshotVM -Force -NoReport
         $script:Answers.Count | Should -Be 0
@@ -307,11 +308,70 @@ Describe 'Invoke-SnapshotVM' {
     It 'interactive mode lists the VMs with their size, OS, disks and tags' {
         $script:Answers = New-Object -TypeName System.Collections.Queue
         # Search, no VM chosen (back to the search), then Enter to quit
-        foreach ($answer in 'app', '', '') { $script:Answers.Enqueue($answer) }
+        foreach ($answer in '', 'app', '', '') { $script:Answers.Enqueue($answer) }
         Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
         $null = Invoke-SnapshotVM -NoReport
         Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -like '*vm-app-prod-01*Standard_B2s*Linux*4 disk(s)*' }
         Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -like '*Tags: Project=Demo' }
+    }
+
+    Context 'choice of the subscriptions' {
+        BeforeEach {
+            $script:Sub2 = '00000000-0000-0000-0000-000000000002'
+            Mock -CommandName Write-Warning -ModuleName SnapshotVM -MockWith { }
+        }
+
+        It 'searches only in the subscriptions chosen by number' {
+            $script:Answers = New-Object -TypeName System.Collections.Queue
+            foreach ($answer in '2', 'app', '', '') { $script:Answers.Enqueue($answer) }
+            Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
+            $null = Invoke-SnapshotVM -NoReport
+            $script:Answers.Count | Should -Be 0
+            Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -like '*2. sub-lab*' }
+            Should -Invoke Search-AzGraph -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { @($Subscription).Count -eq 1 -and $Subscription[0] -eq $script:Sub2 }
+        }
+
+        It 'searches in every subscription on Enter' {
+            $script:Answers = New-Object -TypeName System.Collections.Queue
+            foreach ($answer in '', 'app', '', '') { $script:Answers.Enqueue($answer) }
+            Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
+            $null = Invoke-SnapshotVM -NoReport
+            Should -Invoke Search-AzGraph -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { @($Subscription).Count -eq 2 }
+        }
+
+        It 'asks again after an invalid number' {
+            $script:Answers = New-Object -TypeName System.Collections.Queue
+            foreach ($answer in 'x', '3', '1 2', 'app', '', '') { $script:Answers.Enqueue($answer) }
+            Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
+            $null = Invoke-SnapshotVM -NoReport
+            $script:Answers.Count | Should -Be 0
+            Should -Invoke Write-Warning -ModuleName SnapshotVM -Times 2 -Exactly
+            Should -Invoke Search-AzGraph -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { @($Subscription).Count -eq 2 }
+        }
+
+        It 'does not ask when only one subscription is accessible' {
+            Mock -CommandName Get-AzSubscription -ModuleName SnapshotVM -MockWith { [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000001'; Name = 'sub-demo'; State = 'Enabled' } }
+            $script:Answers = New-Object -TypeName System.Collections.Queue
+            foreach ($answer in 'app', '', '') { $script:Answers.Enqueue($answer) }
+            Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
+            $null = Invoke-SnapshotVM -NoReport
+            $script:Answers.Count | Should -Be 0
+            Should -Invoke Search-AzGraph -ModuleName SnapshotVM -Times 1 -Exactly
+        }
+
+        It 'keeps the chosen subscriptions for the next VM on Enter' {
+            $script:Answers = New-Object -TypeName System.Collections.Queue
+            foreach ($answer in '2', 'app', 'vm-app-prod-01', '', 'o', '', 'app', '', '') { $script:Answers.Enqueue($answer) }
+            Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
+            $null = Invoke-SnapshotVM -Force -NoReport
+            $script:Answers.Count | Should -Be 0
+            Should -Invoke Search-AzGraph -ModuleName SnapshotVM -Times 2 -Exactly -ParameterFilter { @($Subscription).Count -eq 1 -and $Subscription[0] -eq $script:Sub2 }
+        }
+    }
+
+    It '-TenantId on another tenant asks to sign in to it in parameter mode' {
+        { Invoke-SnapshotVM -VmName 'vm-app-prod-01' -TenantId 'lab.example.invalid' -NoReport } | Should -Throw -ExpectedMessage '*Connect-AzAccount -Tenant lab.example.invalid*'
+        Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 0
     }
 
     Context 'with CopyAllVmTags set to $false' {
@@ -335,7 +395,7 @@ Describe 'Invoke-SnapshotVM' {
 
         It 'interactive mode does not offer to remove VM tags, since none is copied' {
             $script:Answers = New-Object -TypeName System.Collections.Queue
-            foreach ($answer in 'app', 'vm-app-prod-01', 'n') { $script:Answers.Enqueue($answer) }
+            foreach ($answer in '', 'app', 'vm-app-prod-01', 'n') { $script:Answers.Enqueue($answer) }
             Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
             $null = Invoke-SnapshotVM -ConfigPath $script:NoCopyConfig -Force -NoReport
             $script:Answers.Count | Should -Be 0
@@ -345,7 +405,7 @@ Describe 'Invoke-SnapshotVM' {
 
     It 'interactive mode does not create anything for a name that is not in the list' {
         $script:Answers = New-Object -TypeName System.Collections.Queue
-        foreach ($answer in 'app', 'vm-other', '') { $script:Answers.Enqueue($answer) }
+        foreach ($answer in '', 'app', 'vm-other', '') { $script:Answers.Enqueue($answer) }
         Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
         Mock -CommandName Write-Warning -ModuleName SnapshotVM -MockWith { }
         $null = Invoke-SnapshotVM -Force -NoReport
