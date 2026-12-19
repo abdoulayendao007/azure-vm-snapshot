@@ -247,7 +247,7 @@
                 Write-Host (Get-SnapshotMessage 'Waiting' $launched.Count)
                 foreach ($result in @(Receive-SnapshotJob -Launched $launched.ToArray() -VmName $Vm.Name -Subscription $Vm.SubscriptionName -ResourceGroupName $snapshotTargetGroup)) { $results.Add($result) }
             }
-            if ($WhatIfPreference) { return }
+            if ($WhatIfPreference) { Write-Host (Get-SnapshotMessage 'WhatIfDone' $toCreate.Count); return }
 
             # One line per result: Format-Table would cut long names and hide the status
             Write-Host ''

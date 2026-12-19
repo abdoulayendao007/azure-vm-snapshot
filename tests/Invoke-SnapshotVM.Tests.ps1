@@ -590,4 +590,8 @@ Describe 'Invoke-SnapshotVM' {
         }
     }
 
+    It 'says at the end of a -WhatIf run that nothing was created' {
+        $null = Invoke-SnapshotVM -VmName 'vm-app-prod-01' -WhatIf
+        Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -like '*Simulation finished: 3 snapshot(s) would be created. None was created (-WhatIf).*' }
+    }
 }

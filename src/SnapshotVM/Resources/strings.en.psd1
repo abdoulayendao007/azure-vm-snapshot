@@ -43,6 +43,7 @@
     SignInFailed            = "Sign-in failed or was cancelled: {0}"
     SignInNotDone           = "The sign-in to the tenant {0} did not succeed: the connection is still on the tenant {1}."
     SignInBlockedPolicy     = "The sign-in with a device code was refused, probably by a Conditional Access policy of your organization: {0} Run the command again without -UseDeviceCode, to sign in in the browser."
+    WhatIfDone              = "Simulation finished: {0} snapshot(s) would be created. None was created (-WhatIf)."
     SearchInvalid           = "Invalid search '{0}': at least 2 characters, with letters, digits, '.', '_' or '-' only."
     DiskEphemeral           = "Ephemeral OS disk: skipped (it cannot be snapshotted)."
     DiskUnmanaged           = "Unmanaged disk: skipped."

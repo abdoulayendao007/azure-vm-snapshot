@@ -43,6 +43,7 @@
     SignInFailed            = "La connexion a échoué ou a été annulée : {0}"
     SignInNotDone           = "La connexion au tenant {0} n'a pas abouti : la connexion est toujours sur le tenant {1}."
     SignInBlockedPolicy     = "La connexion par code a été refusée, probablement par une stratégie d'accès conditionnel de votre organisation : {0} Relancez la commande sans -UseDeviceCode, pour vous connecter dans le navigateur."
+    WhatIfDone              = "Simulation terminée : {0} snapshot(s) seraient créés. Aucun n'a été créé (-WhatIf)."
     SearchInvalid           = "Recherche '{0}' invalide : au moins 2 caractères, uniquement lettres, chiffres, '.', '_' ou '-'."
     DiskEphemeral           = "Disque OS éphémère : ignoré (snapshot impossible)."
     DiskUnmanaged           = "Disque non managé : ignoré."
