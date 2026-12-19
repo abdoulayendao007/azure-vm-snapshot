@@ -62,7 +62,7 @@
     }
     elseif ($TenantId -and [string]$context.Tenant.Id -ne $TenantId) {
         # Is the tenant one of the account? Checked with the current connection, without any browser
-        $tenants = Get-AccountTenant
+        $tenants = @(Get-AccountTenant)
         $wanted = @($tenants | Where-Object { Test-TenantMatch -Tenant $_ -TenantId $TenantId }) | Select-Object -First 1
         if ($wanted) {
             if ([string]$wanted.Id -ne [string]$context.Tenant.Id) { $context = Switch-AzTenant -TenantId ([string]$wanted.Id) -Interactive:$Interactive -SignIn $signIn }
@@ -96,7 +96,7 @@
         if ($subscriptions.Count -gt 0) { break }
 
         # A saved connection can point to a tenant without subscription: offer the other tenants of the account
-        $tenants = Get-AccountTenant
+        $tenants = @(Get-AccountTenant)
         $current = @($tenants | Where-Object { [string]$_.Id -eq $currentTenant }) | Select-Object -First 1
         $currentLabel = if ($current) { Get-TenantLabel -Tenant $current } else { $currentTenant }
         $others = @($tenants | Where-Object { [string]$_.Id -and [string]$_.Id -ne $currentTenant })

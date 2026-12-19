@@ -278,6 +278,12 @@ Describe 'Initialize-AzSession' {
             Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 0
         }
 
+        It 'lists the tenant of the account even when it has a single one' {
+            Mock -CommandName Get-AzTenant -ModuleName SnapshotVM -MockWith { [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000009'; Name = 'Home tenant'; DefaultDomain = 'home.example.invalid' } }
+            { InModuleScope SnapshotVM { Initialize-AzSession -TenantId '99999999-2222-3333-4444-555555555555' } } |
+                Should -Throw -ExpectedMessage '*not among*Home tenant (home.example.invalid) (00000000-0000-0000-0000-000000000009)*-Reconnect*'
+        }
+
         It '-Reconnect signs in again even when connected, to the requested tenant without checking it' {
             $session = InModuleScope SnapshotVM { Initialize-AzSession -Reconnect -TenantId '99999999-2222-3333-4444-555555555555' }
             $session.TenantId | Should -BeExactly '99999999-2222-3333-4444-555555555555'
