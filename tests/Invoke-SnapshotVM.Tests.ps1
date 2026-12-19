@@ -517,4 +517,36 @@ Describe 'Invoke-SnapshotVM' {
             $failure.FullyQualifiedErrorId | Should -BeLike 'SnapshotVM*,Invoke-SnapshotVM'
         }
     }
+
+    Context 'confirmation before creation' {
+        BeforeEach {
+            Mock -CommandName Write-Warning -ModuleName SnapshotVM -MockWith { }
+            $script:Answers = New-Object -TypeName System.Collections.Queue
+            Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
+        }
+
+        It 'creates the snapshots on <Answer>' -ForEach @(@{ Answer = 'y' }, @{ Answer = 'YES' }, @{ Answer = 'o' }, @{ Answer = 'oui' }) {
+            foreach ($item in '', 'app', 'vm-app-prod-01', '', $Answer, 'n') { $script:Answers.Enqueue($item) }
+            $null = Invoke-SnapshotVM -NoReport
+            $script:Answers.Count | Should -Be 0
+            Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 3 -Exactly
+        }
+
+        It 'creates nothing on <Label>' -ForEach @(@{ Answer = ''; Label = 'Enter' }, @{ Answer = 'n'; Label = 'n' }, @{ Answer = 'non'; Label = 'non' }) {
+            foreach ($item in '', 'app', 'vm-app-prod-01', '', $Answer, 'n') { $script:Answers.Enqueue($item) }
+            $null = Invoke-SnapshotVM -NoReport
+            $script:Answers.Count | Should -Be 0
+            Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 0
+            Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -ParameterFilter { "$Object" -like '*Cancelled, nothing was created*' }
+        }
+
+        It 'asks again after an unknown answer, with a simple yes or no question' {
+            foreach ($item in '', 'app', 'vm-app-prod-01', '', 'maybe', 'y', 'n') { $script:Answers.Enqueue($item) }
+            $null = Invoke-SnapshotVM -NoReport
+            $script:Answers.Count | Should -Be 0
+            Should -Invoke Write-Warning -ModuleName SnapshotVM -Times 1 -ParameterFilter { $Message -like "*'maybe'*" }
+            Should -Invoke Read-Host -ModuleName SnapshotVM -Times 2 -ParameterFilter { $Prompt -like 'Create 3 snapshot(s)? (y/N)*' }
+            Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 3 -Exactly
+        }
+    }
 }

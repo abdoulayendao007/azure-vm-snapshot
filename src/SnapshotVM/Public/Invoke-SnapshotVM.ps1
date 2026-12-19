@@ -195,7 +195,15 @@
 
             $toCreate = @($plan | Where-Object { $_.Name })
             if ($interactive -and -not $Force -and -not $WhatIfPreference -and $toCreate.Count -gt 0) {
-                if (-not $PSCmdlet.ShouldContinue((Get-SnapshotMessage 'ConfirmQuestion' $toCreate.Count), (Get-SnapshotMessage 'ConfirmCaption' $Vm.Name))) {
+                # A simple yes or no, where Enter means no: ShouldContinue answers yes on Enter and offers Suspend
+                $confirmed = $null
+                while ($null -eq $confirmed) {
+                    $answer = ([string](Read-Host -Prompt (Get-SnapshotMessage 'ConfirmQuestion' $toCreate.Count))).Trim()
+                    if ($answer -match '^(y|yes|o|oui)$') { $confirmed = $true }
+                    elseif ($answer -match '^(|n|no|non)$') { $confirmed = $false }
+                    else { Write-Warning (Get-SnapshotMessage 'InvalidAnswer' $answer) }
+                }
+                if (-not $confirmed) {
                     Write-Host (Get-SnapshotMessage 'Cancelled')
                     return
                 }
