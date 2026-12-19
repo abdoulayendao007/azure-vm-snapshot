@@ -55,6 +55,7 @@ Describe 'Invoke-SnapshotVM' {
             [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000001'; Name = 'sub-demo'; State = 'Enabled' }
             [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000002'; Name = 'sub-lab'; State = 'Enabled' }
         }
+        Mock -CommandName Get-AzTenant -ModuleName SnapshotVM -MockWith { [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000009'; Name = 'Lab tenant'; DefaultDomain = 'lab.example.invalid' } }
         Mock -CommandName Set-AzContext -ModuleName SnapshotVM -MockWith { }
         Mock -CommandName Search-AzGraph -ModuleName SnapshotVM -MockWith { [pscustomobject]@{ Data = @(New-GraphRow -Name 'vm-app-prod-01'); SkipToken = $null } }
         Mock -CommandName Get-AzVM -ModuleName SnapshotVM -MockWith { New-FakeAzVm }
@@ -436,5 +437,84 @@ Describe 'Invoke-SnapshotVM' {
         $script:Answers.Count | Should -Be 0
         Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 0
         Should -Invoke Write-Warning -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Message -like "*'vm-other'*" }
+    }
+
+    Context 'connection and errors' {
+        BeforeEach {
+            Mock -CommandName Write-Warning -ModuleName SnapshotVM -MockWith { }
+            Mock -CommandName Update-AzConfig -ModuleName SnapshotVM -MockWith { }
+            $script:Answers = New-Object -TypeName System.Collections.Generic.Queue[string]
+            Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
+        }
+
+        It 'shows the account and the tenant it works with, without asking' {
+            foreach ($answer in @('', '')) { $script:Answers.Enqueue($answer) }
+            $null = Invoke-SnapshotVM -Force -NoReport
+            Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -ParameterFilter { "$Object" -like '*user@example.invalid*Lab tenant (lab.example.invalid)*2*' }
+            Should -Invoke Read-Host -ModuleName SnapshotVM -Times 2 -Exactly
+        }
+
+        Context 'when the tenant has no enabled subscription' {
+            BeforeEach {
+                Mock -CommandName Get-AzContext -ModuleName SnapshotVM -MockWith {
+                    $tenant = if ($global:SnapshotTestTenant) { $global:SnapshotTestTenant } else { '00000000-0000-0000-0000-000000000009' }
+                    [pscustomobject]@{ Name = 'original'; Account = [pscustomobject]@{ Id = 'user@example.invalid' }; Tenant = [pscustomobject]@{ Id = $tenant } }
+                }
+                Mock -CommandName Connect-AzAccount -ModuleName SnapshotVM -MockWith { $global:SnapshotTestTenant = $Tenant }
+                Mock -CommandName Get-AzTenant -ModuleName SnapshotVM -MockWith {
+                    $all = @(
+                        [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000009'; Name = 'Empty tenant'; DefaultDomain = 'empty.example.invalid' }
+                        [pscustomobject]@{ Id = '00000000-0000-0000-0000-0000000000aa'; Name = 'Lab tenant'; DefaultDomain = 'lab.example.invalid' }
+                    )
+                    if ($TenantId) { $all | Where-Object { $_.Id -eq $TenantId } } else { $all }
+                }
+                Mock -CommandName Get-AzSubscription -ModuleName SnapshotVM -MockWith {
+                    if ($TenantId -eq '00000000-0000-0000-0000-0000000000aa') { [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000001'; Name = 'sub-demo'; State = 'Enabled' } }
+                }
+            }
+
+            AfterEach {
+                Remove-Variable -Name SnapshotTestTenant -Scope Global -ErrorAction SilentlyContinue
+            }
+
+            It 'lists the other tenants and signs in to the chosen one' {
+                # Tenant 1 (the lab tenant), then a single subscription: no subscription question, then quit
+                foreach ($answer in @('1', '')) { $script:Answers.Enqueue($answer) }
+                $null = Invoke-SnapshotVM -Force -NoReport
+                Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Tenant -eq '00000000-0000-0000-0000-0000000000aa' }
+                Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -ParameterFilter { "$Object" -like '*1. Lab tenant (lab.example.invalid)*' }
+                Should -Invoke Write-Host -ModuleName SnapshotVM -Times 0 -ParameterFilter { "$Object" -like '*. Empty tenant*' }
+            }
+
+            It 'asks again after an invalid answer' {
+                foreach ($answer in @('7', '1', '')) { $script:Answers.Enqueue($answer) }
+                $null = Invoke-SnapshotVM -Force -NoReport
+                Should -Invoke Write-Warning -ModuleName SnapshotVM -Times 1 -ParameterFilter { $Message -like "*'7'*" }
+                Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 1 -Exactly
+            }
+
+            It 'stops cleanly when the user presses Enter' {
+                $script:Answers.Enqueue('')
+                { Invoke-SnapshotVM -Force -NoReport } | Should -Not -Throw
+                Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 0
+                Should -Invoke Search-AzGraph -ModuleName SnapshotVM -Times 0
+            }
+        }
+
+        It 'shows an error in red, without an error record, in interactive mode' {
+            Mock -CommandName Get-AzSubscription -ModuleName SnapshotVM -MockWith { throw 'Subscription service unavailable' }
+            { Invoke-SnapshotVM -Force -NoReport } | Should -Not -Throw
+            Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -ParameterFilter { "$Object" -like '*Subscription service unavailable*' -and $ForegroundColor -eq 'Red' }
+        }
+
+        It 'still fails in parameter mode, with an error that points at Invoke-SnapshotVM' {
+            Mock -CommandName Search-AzGraph -ModuleName SnapshotVM -MockWith { [pscustomobject]@{ Data = @(); SkipToken = $null } }
+            $failure = $null
+            try { $null = Invoke-SnapshotVM -VmName 'vm-app-prod-01' -NoReport } catch { $failure = $_ }
+            $failure | Should -Not -BeNullOrEmpty
+            $failure.Exception.Message | Should -BeLike "*No VM named 'vm-app-prod-01'*"
+            $failure.InvocationInfo.MyCommand.Name | Should -BeExactly 'Invoke-SnapshotVM'
+            $failure.FullyQualifiedErrorId | Should -BeLike 'SnapshotVM*,Invoke-SnapshotVM'
+        }
     }
 }

@@ -21,6 +21,7 @@ Describe 'Initialize-AzSession' {
             [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000003'; Name = 'sub-old'; State = 'Disabled' }
         }
         Mock -CommandName Connect-AzAccount -ModuleName SnapshotVM -MockWith { $global:SnapshotTestConnected = $true }
+        Mock -CommandName Get-AzTenant -ModuleName SnapshotVM -MockWith { }
     }
 
     AfterEach {
@@ -114,5 +115,87 @@ Describe 'Initialize-AzSession' {
             [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000003'; Name = 'sub-old'; State = 'Disabled' }
         }
         { InModuleScope SnapshotVM { Initialize-AzSession } } | Should -Throw -ExpectedMessage '*user@example.invalid*no enabled subscription*'
+    }
+
+    Context 'tenant' {
+        BeforeEach {
+            Mock -CommandName Update-AzConfig -ModuleName SnapshotVM -MockWith { }
+            Mock -CommandName Get-AzContext -ModuleName SnapshotVM -MockWith {
+                $context = New-FakeContext
+                if ($global:SnapshotTestTenant) { $context.Tenant.Id = $global:SnapshotTestTenant }
+                $context
+            }
+            Mock -CommandName Connect-AzAccount -ModuleName SnapshotVM -MockWith { $global:SnapshotTestTenant = if ($Tenant) { $Tenant } else { '00000000-0000-0000-0000-0000000000bb' } }
+            Mock -CommandName Get-AzTenant -ModuleName SnapshotVM -MockWith {
+                $all = @(
+                    [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000009'; Name = 'Empty tenant'; DefaultDomain = 'empty.example.invalid' }
+                    [pscustomobject]@{ Id = '00000000-0000-0000-0000-0000000000aa'; Name = 'Lab tenant'; DefaultDomain = 'lab.example.invalid' }
+                )
+                if ($TenantId) { $all | Where-Object { $_.Id -eq $TenantId } } else { $all }
+            }
+            # The current tenant has no enabled subscription; the lab tenant and the other account have one
+            Mock -CommandName Get-AzSubscription -ModuleName SnapshotVM -MockWith {
+                if ($TenantId -ne '00000000-0000-0000-0000-000000000009') { [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000005'; Name = 'sub-lab'; State = 'Enabled' } }
+            }
+        }
+
+        AfterEach {
+            Remove-Variable -Name SnapshotTestTenant -Scope Global -ErrorAction SilentlyContinue
+        }
+
+        It 'gives the name and the domain of the tenant' {
+            $global:SnapshotTestTenant = '00000000-0000-0000-0000-0000000000aa'
+            $session = InModuleScope SnapshotVM { Initialize-AzSession }
+            $session.TenantName | Should -BeExactly 'Lab tenant (lab.example.invalid)'
+        }
+
+        It 'falls back to the tenant ID when Get-AzTenant fails' {
+            $global:SnapshotTestTenant = '00000000-0000-0000-0000-0000000000aa'
+            Mock -CommandName Get-AzTenant -ModuleName SnapshotVM -MockWith { throw 'Forbidden' }
+            $session = InModuleScope SnapshotVM { Initialize-AzSession }
+            $session.TenantName | Should -BeExactly '00000000-0000-0000-0000-0000000000aa'
+        }
+
+        It 'names the other tenants and -TenantId when no subscription is enabled, in non-interactive mode' {
+            { InModuleScope SnapshotVM { Initialize-AzSession } } |
+                Should -Throw -ExpectedMessage '*no enabled subscription*Lab tenant*00000000-0000-0000-0000-0000000000aa*-TenantId*'
+            Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 0
+        }
+
+        It 'suggests another account when no other tenant is reachable' {
+            Mock -CommandName Get-AzTenant -ModuleName SnapshotVM -MockWith { [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000009'; Name = 'Empty tenant'; DefaultDomain = 'empty.example.invalid' } }
+            { InModuleScope SnapshotVM { Initialize-AzSession } } | Should -Throw -ExpectedMessage '*no enabled subscription*another account*Connect-AzAccount*'
+        }
+
+        It 'lets the user choose another tenant, then signs in to it' {
+            $session = InModuleScope SnapshotVM {
+                Initialize-AzSession -Interactive -ChooseTenant {
+                    param($Message, $Tenants)
+                    $global:SnapshotTestOffered = @($Tenants | ForEach-Object { $_.Id })
+                    $global:SnapshotTestMessage = $Message
+                    '00000000-0000-0000-0000-0000000000aa'
+                }
+            }
+            $session.TenantId | Should -BeExactly '00000000-0000-0000-0000-0000000000aa'
+            $session.Subscriptions.Count | Should -Be 1
+            # The current tenant is not offered again
+            $global:SnapshotTestOffered | Should -Be @('00000000-0000-0000-0000-0000000000aa')
+            $global:SnapshotTestMessage | Should -BeLike '*no enabled subscription*Empty tenant*'
+            Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Tenant -eq '00000000-0000-0000-0000-0000000000aa' }
+            Should -Invoke Update-AzConfig -ModuleName SnapshotVM -Times 1 -ParameterFilter { $EnableLoginByWam -eq $false -and $Scope -eq 'Process' }
+            Remove-Variable -Name SnapshotTestOffered, SnapshotTestMessage -Scope Global -ErrorAction SilentlyContinue
+        }
+
+        It 'signs in with another account when asked' {
+            $session = InModuleScope SnapshotVM { Initialize-AzSession -Interactive -ChooseTenant { 'Account' } }
+            $session.TenantId | Should -BeExactly '00000000-0000-0000-0000-0000000000bb'
+            Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { -not $Tenant }
+        }
+
+        It 'returns nothing and signs in to nothing when the user quits' {
+            $session = InModuleScope SnapshotVM { Initialize-AzSession -Interactive -ChooseTenant { $null } }
+            $session | Should -BeNullOrEmpty
+            Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 0
+        }
     }
 }

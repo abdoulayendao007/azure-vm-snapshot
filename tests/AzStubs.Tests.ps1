@@ -2,6 +2,7 @@
     $stubCases = @(
         @{ Stub = 'Get-AzContext'; Module = 'Az.Accounts' }
         @{ Stub = 'Get-AzSubscription'; Module = 'Az.Accounts' }
+        @{ Stub = 'Get-AzTenant'; Module = 'Az.Accounts' }
         @{ Stub = 'Connect-AzAccount'; Module = 'Az.Accounts' }
         @{ Stub = 'Set-AzContext'; Module = 'Az.Accounts' }
         @{ Stub = 'Update-AzConfig'; Module = 'Az.Accounts' }

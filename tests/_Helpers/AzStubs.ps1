@@ -17,6 +17,12 @@ function global:Get-AzSubscription {
     throw 'Get-AzSubscription is not mocked in this test.'
 }
 
+function global:Get-AzTenant {
+    [CmdletBinding()]
+    param([string]$TenantId)
+    throw 'Get-AzTenant is not mocked in this test.'
+}
+
 function global:Connect-AzAccount {
     [CmdletBinding(SupportsShouldProcess = $true)]
     param([string]$Tenant)
