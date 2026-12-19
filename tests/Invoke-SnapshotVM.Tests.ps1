@@ -394,7 +394,7 @@ Describe 'Invoke-SnapshotVM' {
     }
 
     It '-TenantId on another tenant asks to sign in to it in parameter mode' {
-        { Invoke-SnapshotVM -VmName 'vm-app-prod-01' -TenantId 'lab.example.invalid' -NoReport } | Should -Throw -ExpectedMessage '*Connect-AzAccount -Tenant lab.example.invalid*'
+        { Invoke-SnapshotVM -VmName 'vm-app-prod-01' -TenantId 'other.example.invalid' -NoReport } | Should -Throw -ExpectedMessage '*other.example.invalid*not among*-Reconnect*'
         Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 0
     }
 
@@ -565,4 +565,29 @@ Describe 'Invoke-SnapshotVM' {
         $rows = @(Import-Csv -Path (Get-ReportFile)[0].FullName -Encoding UTF8)
         @($rows | Where-Object { $_.SnapshotId -like '/subscriptions/*' }).Count | Should -Be 3
     }
+
+    Context 'sign-in options' {
+        BeforeEach {
+            Mock -CommandName Update-AzConfig -ModuleName SnapshotVM -MockWith { }
+            Mock -CommandName Connect-AzAccount -ModuleName SnapshotVM -MockWith { }
+        }
+
+        It 'passes -Reconnect and -UseDeviceCode to the sign-in, and shows the device code warning' {
+            $null = Invoke-SnapshotVM -VmName 'vm-app-prod-01' -Reconnect -UseDeviceCode -NoReport
+            Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $UseDeviceAuthentication }
+            Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -ParameterFilter { "$Object" -like '*ONLY*this console*' -and $ForegroundColor -eq 'Yellow' }
+        }
+
+        It 'shows a refused sign-in in red, without an error record, in interactive mode' {
+            Mock -CommandName Connect-AzAccount -ModuleName SnapshotVM -MockWith { throw "AADSTS90002: Tenant '11111111-2222-3333-4444-555555555555' not found." }
+            { Invoke-SnapshotVM -Reconnect -TenantId '11111111-2222-3333-4444-555555555555' -NoReport } | Should -Not -Throw
+            Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -ParameterFilter { "$Object" -like '*Sign-in failed or was cancelled*AADSTS90002*' -and $ForegroundColor -eq 'Red' }
+        }
+
+        It 'refuses the empty GUID in parameter mode, with a short error and no sign-in' {
+            { Invoke-SnapshotVM -VmName 'vm-app-prod-01' -TenantId '00000000-0000-0000-0000-000000000000' -NoReport } | Should -Throw -ExpectedMessage '*only zeros*'
+            Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 0
+        }
+    }
+
 }

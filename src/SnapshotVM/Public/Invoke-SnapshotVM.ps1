@@ -18,7 +18,13 @@
     .PARAMETER ResourceGroupName
         Resource group of the VM, when the same name exists in several resource groups.
     .PARAMETER TenantId
-        Tenant to work in (ID or domain). Interactive mode signs in to it when the current connection is on another tenant.
+        Tenant to work in (ID or domain), checked before any sign-in. A tenant of the signed-in account is reached without
+        any browser; another one is explained with the tenants the account has.
+    .PARAMETER Reconnect
+        Opens a new sign-in even when connected, for example to use another account (with -TenantId: of that tenant).
+    .PARAMETER UseDeviceCode
+        Signs in with a device code instead of the browser, for a machine where the browser sign-in does not work.
+        Never the default: type the code only if this console showed it. Your organization may block this method.
     .PARAMETER ConfigPath
         Settings file. Without it: SNAPSHOTVM_CONFIG, then Documents\SnapshotVM\settings.psd1, then the defaults.
     .PARAMETER Tag
@@ -48,6 +54,8 @@
         [string]$SubscriptionId,
         [string]$ResourceGroupName,
         [string]$TenantId,
+        [switch]$Reconnect,
+        [switch]$UseDeviceCode,
         [string]$ConfigPath,
         [hashtable]$Tag = @{},
         [string[]]$ExcludeTag = @(),
@@ -91,7 +99,9 @@
                 }
             }
         }
-        $session = Initialize-AzSession -Interactive:$interactive -TenantId $TenantId -ChooseTenant $chooseTenant
+        $notify = { param([string]$Message) & $writeLine $Message 'Yellow' }
+        $sessionParameters = @{ Interactive = $interactive; TenantId = $TenantId; Reconnect = $Reconnect; UseDeviceCode = $UseDeviceCode; ChooseTenant = $chooseTenant; Notify = $notify }
+        $session = Initialize-AzSession @sessionParameters
         if (-not $session) { Write-Host (Get-SnapshotMessage 'Cancelled'); return }
         Write-Host (Get-SnapshotMessage 'Connected' $session.AccountId $session.TenantName $session.Subscriptions.Count)
 

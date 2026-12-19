@@ -54,6 +54,7 @@ Describe 'Initialize-AzSession' {
     Context 'sign-in' {
         BeforeEach {
             Mock -CommandName Update-AzConfig -ModuleName SnapshotVM -MockWith { }
+            Mock -CommandName Set-AzContext -ModuleName SnapshotVM -MockWith { }
             Mock -CommandName Get-AzContext -ModuleName SnapshotVM -MockWith {
                 $context = New-FakeContext
                 if ($global:SnapshotTestConnected) { $context.Tenant.Id = '00000000-0000-0000-0000-0000000000aa' }
@@ -69,23 +70,26 @@ Describe 'Initialize-AzSession' {
         }
 
         It 'signs in to the requested tenant when the current context is on another one' {
+            Mock -CommandName Get-AzTenant -ModuleName SnapshotVM -MockWith { [pscustomobject]@{ Id = '00000000-0000-0000-0000-0000000000aa'; Name = 'Lab tenant'; DefaultDomain = 'lab.example.invalid' } }
             $session = InModuleScope SnapshotVM { Initialize-AzSession -Interactive -TenantId '00000000-0000-0000-0000-0000000000aa' }
             Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Tenant -eq '00000000-0000-0000-0000-0000000000aa' }
             $session.TenantId | Should -BeExactly '00000000-0000-0000-0000-0000000000aa'
         }
 
-        It 'asks to sign in to the requested tenant in non-interactive mode, without opening a window' {
-            { InModuleScope SnapshotVM { Initialize-AzSession -TenantId 'lab.example.invalid' } } | Should -Throw -ExpectedMessage '*Connect-AzAccount -Tenant lab.example.invalid*'
+        It 'explains, in non-interactive mode, that the tenant is not one of the account, without opening a window' {
+            { InModuleScope SnapshotVM { Initialize-AzSession -TenantId 'lab.example.invalid' } } | Should -Throw -ExpectedMessage '*lab.example.invalid*not among*-Reconnect*'
             Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 0
         }
 
         It 'turns off WAM and the subscription menu for this process only before signing in' {
+            Mock -CommandName Get-AzTenant -ModuleName SnapshotVM -MockWith { [pscustomobject]@{ Id = '00000000-0000-0000-0000-0000000000aa'; Name = 'Lab tenant'; DefaultDomain = 'lab.example.invalid' } }
             $null = InModuleScope SnapshotVM { Initialize-AzSession -Interactive -TenantId '00000000-0000-0000-0000-0000000000aa' }
             Should -Invoke Update-AzConfig -ModuleName SnapshotVM -Times 1 -ParameterFilter { $EnableLoginByWam -eq $false -and $Scope -eq 'Process' }
             Should -Invoke Update-AzConfig -ModuleName SnapshotVM -Times 1 -ParameterFilter { $LoginExperienceV2 -eq 'Off' -and $Scope -eq 'Process' }
         }
 
         It 'still signs in when an older Az.Accounts rejects these settings' {
+            Mock -CommandName Get-AzTenant -ModuleName SnapshotVM -MockWith { [pscustomobject]@{ Id = '00000000-0000-0000-0000-0000000000aa'; Name = 'Lab tenant'; DefaultDomain = 'lab.example.invalid' } }
             Mock -CommandName Update-AzConfig -ModuleName SnapshotVM -MockWith { throw 'A parameter cannot be found' }
             $null = InModuleScope SnapshotVM { Initialize-AzSession -Interactive -TenantId '00000000-0000-0000-0000-0000000000aa' }
             Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 1 -Exactly
@@ -196,6 +200,128 @@ Describe 'Initialize-AzSession' {
             $session = InModuleScope SnapshotVM { Initialize-AzSession -Interactive -ChooseTenant { $null } }
             $session | Should -BeNullOrEmpty
             Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 0
+        }
+    }
+
+    Context 'tenant check and sign-in failures' {
+        BeforeEach {
+            $global:SnapshotTestTenant = '00000000-0000-0000-0000-000000000009'
+            $global:SnapshotTestNotes = New-Object -TypeName System.Collections.Generic.List[string]
+            Mock -CommandName Update-AzConfig -ModuleName SnapshotVM -MockWith { }
+            Mock -CommandName Get-AzContext -ModuleName SnapshotVM -MockWith {
+                $context = New-FakeContext
+                $context.Tenant.Id = $global:SnapshotTestTenant
+                $context
+            }
+            Mock -CommandName Get-AzTenant -ModuleName SnapshotVM -MockWith {
+                $all = @(
+                    [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000009'; Name = 'Home tenant'; DefaultDomain = 'home.example.invalid'; Domains = @('home.example.invalid') }
+                    [pscustomobject]@{ Id = '11111111-2222-3333-4444-555555555555'; Name = 'Lab tenant'; DefaultDomain = 'lab.example.invalid'; Domains = @('lab.example.invalid', 'lab2.example.invalid') }
+                )
+                if ($TenantId) { $all | Where-Object { $_.Id -eq $TenantId } } else { $all }
+            }
+            Mock -CommandName Set-AzContext -ModuleName SnapshotVM -MockWith { $global:SnapshotTestTenant = $Tenant }
+            Mock -CommandName Connect-AzAccount -ModuleName SnapshotVM -MockWith { $global:SnapshotTestNotes.Add('connect'); if ($Tenant) { $global:SnapshotTestTenant = $Tenant } }
+            $script:Notify = { param($Message) $global:SnapshotTestNotes.Add("note: $Message") }
+        }
+
+        AfterEach {
+            Remove-Variable -Name SnapshotTestTenant, SnapshotTestNotes -Scope Global -ErrorAction SilentlyContinue
+        }
+
+        It 'refuses the empty GUID before any sign-in' {
+            { InModuleScope SnapshotVM { Initialize-AzSession -Interactive -TenantId '00000000-0000-0000-0000-000000000000' } } | Should -Throw -ExpectedMessage '*00000000-0000-0000-0000-000000000000*only zeros*'
+            Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 0
+            Should -Invoke Set-AzContext -ModuleName SnapshotVM -Times 0
+        }
+
+        It 'refuses a tenant that is neither a GUID nor a domain: <Value>' -ForEach @(@{ Value = 'not a tenant' }, @{ Value = '1234-5678' }, @{ Value = 'contoso' }) {
+            { InModuleScope SnapshotVM -Parameters @{ Value = $Value } { param($Value) Initialize-AzSession -Interactive -TenantId $Value } } | Should -Throw -ExpectedMessage '*not a valid tenant*'
+            Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 0
+        }
+
+        It 'switches to a tenant of the account without opening the browser, by ID or by domain: <Value>' -ForEach @(@{ Value = '11111111-2222-3333-4444-555555555555' }, @{ Value = 'LAB2.example.invalid' }) {
+            $session = InModuleScope SnapshotVM -Parameters @{ Value = $Value } { param($Value) Initialize-AzSession -Interactive -TenantId $Value }
+            $session.TenantId | Should -BeExactly '11111111-2222-3333-4444-555555555555'
+            Should -Invoke Set-AzContext -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Tenant -eq '11111111-2222-3333-4444-555555555555' -and $Scope -eq 'Process' }
+            Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 0
+        }
+
+        It 'opens the browser, after a warning, only when Azure refuses the switch' {
+            Mock -CommandName Set-AzContext -ModuleName SnapshotVM -MockWith { throw 'Interaction required' }
+            $session = InModuleScope SnapshotVM -Parameters @{ Notify = $script:Notify } { param($Notify) Initialize-AzSession -Interactive -TenantId '11111111-2222-3333-4444-555555555555' -Notify $Notify }
+            $session.TenantId | Should -BeExactly '11111111-2222-3333-4444-555555555555'
+            Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Tenant -eq '11111111-2222-3333-4444-555555555555' -and -not $UseDeviceAuthentication }
+            $global:SnapshotTestNotes.Count | Should -Be 2
+            $global:SnapshotTestNotes[0] | Should -BeLike 'note: *sign-in page will open*Ctrl+C*'
+            $global:SnapshotTestNotes[1] | Should -BeExactly 'connect'
+        }
+
+        It 'explains that the tenant is not one of the account and offers the others, in interactive mode, without opening the browser' {
+            $choice = InModuleScope SnapshotVM {
+                $null = Initialize-AzSession -Interactive -TenantId '99999999-2222-3333-4444-555555555555' -ChooseTenant {
+                    param($Message, $Tenants)
+                    $global:SnapshotTestOffered = @($Tenants | ForEach-Object { $_.Id })
+                    $global:SnapshotTestMessage = $Message
+                    $null
+                }
+            }
+            $global:SnapshotTestMessage | Should -BeLike '*99999999-2222-3333-4444-555555555555*not among*user@example.invalid*'
+            $global:SnapshotTestOffered | Should -Be @('11111111-2222-3333-4444-555555555555')
+            Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 0
+            Remove-Variable -Name SnapshotTestOffered, SnapshotTestMessage -Scope Global -ErrorAction SilentlyContinue
+        }
+
+        It 'lists the tenants of the account in non-interactive mode' {
+            { InModuleScope SnapshotVM { Initialize-AzSession -TenantId '99999999-2222-3333-4444-555555555555' } } |
+                Should -Throw -ExpectedMessage '*not among*Lab tenant (lab.example.invalid) (11111111-2222-3333-4444-555555555555)*-Reconnect*'
+            Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 0
+        }
+
+        It '-Reconnect signs in again even when connected, to the requested tenant without checking it' {
+            $session = InModuleScope SnapshotVM { Initialize-AzSession -Reconnect -TenantId '99999999-2222-3333-4444-555555555555' }
+            $session.TenantId | Should -BeExactly '99999999-2222-3333-4444-555555555555'
+            Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Tenant -eq '99999999-2222-3333-4444-555555555555' }
+            Should -Invoke Set-AzContext -ModuleName SnapshotVM -Times 0
+        }
+
+        It '-Reconnect alone opens a new sign-in' {
+            $null = InModuleScope SnapshotVM { Initialize-AzSession -Reconnect }
+            Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { -not $Tenant }
+        }
+
+        It 'gives a clear message when the sign-in is refused: <Reason>' -ForEach @(
+            @{ Reason = 'AADSTS90002: Tenant ''99999999-2222-3333-4444-555555555555'' not found.' }
+            @{ Reason = 'User canceled authentication.' }
+        ) {
+            Mock -CommandName Connect-AzAccount -ModuleName SnapshotVM -MockWith { throw $Reason }
+            $expected = '*Sign-in failed or was cancelled*' + [WildcardPattern]::Escape(($Reason -split ':')[0]) + '*'
+            { InModuleScope SnapshotVM { Initialize-AzSession -Reconnect -TenantId '99999999-2222-3333-4444-555555555555' } } | Should -Throw -ExpectedMessage $expected
+        }
+
+        It 'does not fail silently when the sign-in comes back on another tenant' {
+            Mock -CommandName Connect-AzAccount -ModuleName SnapshotVM -MockWith { }
+            { InModuleScope SnapshotVM { Initialize-AzSession -Reconnect -TenantId '99999999-2222-3333-4444-555555555555' } } |
+                Should -Throw -ExpectedMessage '*99999999-2222-3333-4444-555555555555*did not succeed*00000000-0000-0000-0000-000000000009*'
+        }
+
+        Context 'with a device code' {
+            It 'uses it only when asked, after a warning against code phishing, and lets Az show the code' {
+                $null = InModuleScope SnapshotVM -Parameters @{ Notify = $script:Notify } { param($Notify) Initialize-AzSession -Reconnect -UseDeviceCode -Notify $Notify }
+                Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $UseDeviceAuthentication -and $PSBoundParameters['WarningAction'] -ne 'SilentlyContinue' }
+                $global:SnapshotTestNotes[0] | Should -BeLike 'note: *ONLY*this console*blocked*'
+                $global:SnapshotTestNotes[0] | Should -Not -BeLike '*sign-in page will open*'
+            }
+
+            It 'is never used by default' {
+                $null = InModuleScope SnapshotVM { Initialize-AzSession -Reconnect }
+                Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 0 -ParameterFilter { $UseDeviceAuthentication }
+            }
+
+            It 'explains a refusal by Conditional Access and suggests the browser sign-in' {
+                Mock -CommandName Connect-AzAccount -ModuleName SnapshotVM -MockWith { throw 'AADSTS53003: Access has been blocked by Conditional Access policies.' }
+                { InModuleScope SnapshotVM { Initialize-AzSession -Reconnect -UseDeviceCode } } | Should -Throw -ExpectedMessage '*Conditional Access*AADSTS53003*without -UseDeviceCode*'
+            }
         }
     }
 }

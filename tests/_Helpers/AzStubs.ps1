@@ -25,7 +25,7 @@ function global:Get-AzTenant {
 
 function global:Connect-AzAccount {
     [CmdletBinding(SupportsShouldProcess = $true)]
-    param([string]$Tenant)
+    param([string]$Tenant, [switch]$UseDeviceAuthentication)
     throw 'Connect-AzAccount is not mocked in this test.'
 }
 
