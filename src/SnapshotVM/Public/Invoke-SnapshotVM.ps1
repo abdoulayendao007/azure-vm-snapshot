@@ -37,7 +37,8 @@
     .EXAMPLE
         Invoke-SnapshotVM -VmName vm-app-prod-01 -Tag @{ Ticket = 'CHG123' } -WhatIf
     .OUTPUTS
-        Parameter mode: one result per disk (VmName, Role, Lun, DiskName, SnapshotName, Status, Message).
+        Parameter mode: one result per disk (VmName, Subscription, ResourceGroup, Role, Lun, DiskName, SnapshotName, Status,
+        Message, Timestamp, SnapshotId).
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Console display; the results go to the pipeline.')]
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
@@ -213,7 +214,11 @@
             $launched = New-Object -TypeName 'System.Collections.Generic.List[object]'
             foreach ($item in $plan) {
                 $disk = $item.Disk
-                $line = [pscustomobject]@{ VmName = $Vm.Name; Role = $disk.Role; Lun = $disk.Lun; DiskName = [string]$disk.Name; SnapshotName = [string]$item.Name; Status = 'Skipped'; Message = '' }
+                $line = [pscustomobject]@{
+                    VmName = $Vm.Name; Subscription = [string]$Vm.SubscriptionName; ResourceGroup = $snapshotTargetGroup; Role = $disk.Role; Lun = $disk.Lun
+                    DiskName = [string]$disk.Name; SnapshotName = [string]$item.Name; Status = 'Skipped'; Message = ''
+                    Timestamp = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss', $culture); SnapshotId = ''
+                }
                 if ($disk.Skip) { $line.Message = Get-SnapshotMessage $disk.SkipReason; $results.Add($line); continue }
                 if ($item.Error) { $line.Status = 'Failed'; $line.Message = $item.Error; $results.Add($line); continue }
                 if (-not $PSCmdlet.ShouldProcess(('{0} ({1})' -f $item.Name, $snapshotTargetGroup), (Get-SnapshotMessage 'ActionCreate' $disk.Name))) { continue }
@@ -230,7 +235,7 @@
 
             if ($launched.Count -gt 0) {
                 Write-Host (Get-SnapshotMessage 'Waiting' $launched.Count)
-                foreach ($result in @(Receive-SnapshotJob -Launched $launched.ToArray() -VmName $Vm.Name)) { $results.Add($result) }
+                foreach ($result in @(Receive-SnapshotJob -Launched $launched.ToArray() -VmName $Vm.Name -Subscription $Vm.SubscriptionName -ResourceGroupName $snapshotTargetGroup)) { $results.Add($result) }
             }
             if ($WhatIfPreference) { return }
 

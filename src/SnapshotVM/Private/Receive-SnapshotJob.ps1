@@ -7,26 +7,35 @@
     .PARAMETER Launched
         Items { Job; Disk; SnapshotName }, one per snapshot started.
     .OUTPUTS
-        [pscustomobject] VmName, Role, Lun, DiskName, SnapshotName, Status ('OK' or 'Failed'), Message.
+        [pscustomobject] VmName, Subscription, ResourceGroup, Role, Lun, DiskName, SnapshotName, Status ('OK' or 'Failed'),
+        Message, Timestamp (when the job was received, yyyy-MM-dd HH:mm:ss) and SnapshotId (empty on failure).
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][object[]]$Launched,
-        [Parameter(Mandatory = $true)][string]$VmName
+        [Parameter(Mandatory = $true)][string]$VmName,
+        [string]$Subscription,
+        [string]$ResourceGroupName
     )
 
     foreach ($item in $Launched) {
         $status = 'OK'
         $message = ''
+        $snapshotId = ''
         try {
             $null = Wait-Job -Job $item.Job
-            $null = Receive-Job -Job $item.Job -ErrorAction Stop
+            $output = @(Receive-Job -Job $item.Job -ErrorAction Stop)
             $state = [string]$item.Job.State
             if ($state -ne 'Completed') {
                 $status = 'Failed'
                 $reason = $item.Job.JobStateInfo.Reason
                 $message = if ($reason) { [string]$reason.Message } else { Get-SnapshotMessage 'JobState' $state }
+            }
+            else {
+                # New-AzSnapshot returns the snapshot: its ID finds it again for sure
+                $created = @($output | Where-Object { $_ -and $_.PSObject.Properties['Id'] -and $_.Id }) | Select-Object -First 1
+                if ($created) { $snapshotId = [string]$created.Id }
             }
         }
         catch {
@@ -38,13 +47,18 @@
         }
 
         [pscustomobject]@{
-            VmName       = $VmName
-            Role         = $item.Disk.Role
-            Lun          = $item.Disk.Lun
-            DiskName     = [string]$item.Disk.Name
-            SnapshotName = [string]$item.SnapshotName
-            Status       = $status
-            Message      = $message
+            VmName        = $VmName
+            Subscription  = $Subscription
+            ResourceGroup = $ResourceGroupName
+            Role          = $item.Disk.Role
+            Lun           = $item.Disk.Lun
+            DiskName      = [string]$item.Disk.Name
+            SnapshotName  = [string]$item.SnapshotName
+            Status        = $status
+            Message       = $message
+            # Fixed format and Gregorian digits, whatever the culture of Windows
+            Timestamp     = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss', [cultureinfo]::InvariantCulture)
+            SnapshotId    = $snapshotId
         }
     }
 }

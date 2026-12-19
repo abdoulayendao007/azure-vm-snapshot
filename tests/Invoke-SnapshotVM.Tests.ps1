@@ -549,4 +549,20 @@ Describe 'Invoke-SnapshotVM' {
             Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 3 -Exactly
         }
     }
+
+    It 'gives the subscription, the snapshot group, the time and the ID of each snapshot, also in the report' {
+        Mock -CommandName Receive-Job -ModuleName SnapshotVM -RemoveParameterType Job -MockWith { [pscustomobject]@{ Id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-demo/providers/Microsoft.Compute/snapshots/$($Job.Name)" } }
+        $results = @(Invoke-SnapshotVM -VmName 'vm-app-prod-01')
+        foreach ($result in $results) {
+            $result.Subscription | Should -BeExactly 'sub-demo'
+            $result.ResourceGroup | Should -BeExactly 'rg-demo'
+            $result.Timestamp | Should -Match '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
+        }
+        $ok = @($results | Where-Object { $_.Status -eq 'OK' })
+        $ok.Count | Should -Be 3
+        foreach ($result in $ok) { $result.SnapshotId | Should -BeExactly "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-demo/providers/Microsoft.Compute/snapshots/$($result.SnapshotName)" }
+        @($results | Where-Object { $_.Status -eq 'Skipped' })[0].SnapshotId | Should -BeExactly ''
+        $rows = @(Import-Csv -Path (Get-ReportFile)[0].FullName -Encoding UTF8)
+        @($rows | Where-Object { $_.SnapshotId -like '/subscriptions/*' }).Count | Should -Be 3
+    }
 }

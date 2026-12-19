@@ -89,7 +89,7 @@ Describe 'Receive-SnapshotJob' {
             param([object[]]$Launched)
             InModuleScope SnapshotVM -Parameters @{ Launched = $Launched } {
                 param($Launched)
-                @(Receive-SnapshotJob -Launched $Launched -VmName 'vm-app-prod-01')
+                @(Receive-SnapshotJob -Launched $Launched -VmName 'vm-app-prod-01' -Subscription 'sub-demo' -ResourceGroupName 'rg-snap')
             }
         }
     }
@@ -130,9 +130,39 @@ Describe 'Receive-SnapshotJob' {
         @($results | ForEach-Object { $_.Status }) | Should -Be @('Failed', 'OK')
         Should -Invoke Remove-Job -ModuleName SnapshotVM -Times 2 -Exactly
     }
+    It 'reports the subscription, the snapshot group, the ID of the snapshot and when it was received' {
+        Mock -CommandName Receive-Job -ModuleName SnapshotVM -RemoveParameterType Job -MockWith {
+            [pscustomobject]@{ Id = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-snap/providers/Microsoft.Compute/snapshots/Snapshot-disk-1-2026-03-05'; ProvisioningState = 'Succeeded' }
+        }
+        Mock -CommandName Get-Date -ModuleName SnapshotVM -MockWith { [datetime]'2026-03-05T14:07:09' }
+        $result = (Receive-TestJob -Launched @(New-Launched))[0]
+        $result.Subscription | Should -BeExactly 'sub-demo'
+        $result.ResourceGroup | Should -BeExactly 'rg-snap'
+        $result.SnapshotId | Should -BeExactly '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-snap/providers/Microsoft.Compute/snapshots/Snapshot-disk-1-2026-03-05'
+        $result.Timestamp | Should -BeExactly '2026-03-05 14:07:09'
+    }
+
+    It 'writes the time with Gregorian digits, whatever the culture' {
+        Mock -CommandName Get-Date -ModuleName SnapshotVM -MockWith { [datetime]'2026-03-05T14:07:09' }
+        $saved = [Threading.Thread]::CurrentThread.CurrentCulture
+        try {
+            [Threading.Thread]::CurrentThread.CurrentCulture = [cultureinfo]'ar-SA'
+            $result = (Receive-TestJob -Launched @(New-Launched))[0]
+        }
+        finally { [Threading.Thread]::CurrentThread.CurrentCulture = $saved }
+        $result.Timestamp | Should -BeExactly '2026-03-05 14:07:09'
+    }
+
+    It 'leaves the ID empty for a failed snapshot' {
+        Mock -CommandName Receive-Job -ModuleName SnapshotVM -RemoveParameterType Job -MockWith { throw 'Conflict' }
+        $result = (Receive-TestJob -Launched @(New-Launched -State 'Failed'))[0]
+        $result.SnapshotId | Should -BeExactly ''
+        $result.Timestamp | Should -Not -BeNullOrEmpty
+    }
 }
 
 Describe 'Receive-SnapshotJob with real background jobs' {
+
     It 'reports OK for a job that succeeds and Failed with the message for a job that throws' {
         $ok = Start-Job -ScriptBlock { 'done' }
         $ko = Start-Job -ScriptBlock { throw 'Conflict: the snapshot already exists' }

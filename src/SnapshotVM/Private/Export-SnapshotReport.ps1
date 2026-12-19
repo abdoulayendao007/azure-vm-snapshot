@@ -45,7 +45,7 @@
     else { $csvParameters.Encoding = 'UTF8'; $csvParameters.NoTypeInformation = $true }
 
     $Results |
-        Select-Object -Property VmName, Role, Lun, DiskName, SnapshotName, Status, Message |
+        Select-Object -Property Timestamp, VmName, Subscription, ResourceGroup, Role, Lun, DiskName, SnapshotName, Status, Message, SnapshotId |
         Export-Csv @csvParameters
 
     return $file

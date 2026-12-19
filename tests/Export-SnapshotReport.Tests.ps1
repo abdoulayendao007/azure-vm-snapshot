@@ -6,8 +6,8 @@
     function Export-TestReport {
         param([string]$Culture = 'en-US', [string]$Delimiter = 'auto', [string]$Path, [string]$ConfigPath, [string]$Message = '')
         $results = @(
-            [pscustomobject]@{ VmName = 'vm-app-prod-01'; Role = 'OS'; Lun = '-'; DiskName = 'vm-app-prod-01-osdisk'; SnapshotName = 'Snapshot-vm-app-prod-01-osdisk-2026-03-05'; Status = 'OK'; Message = $Message }
-            [pscustomobject]@{ VmName = 'vm-app-prod-01'; Role = 'Data'; Lun = 0; DiskName = 'data-a'; SnapshotName = 'Snapshot-data-a-2026-03-05'; Status = 'Failed'; Message = 'Conflict' }
+            [pscustomobject]@{ VmName = 'vm-app-prod-01'; Role = 'OS'; Lun = '-'; DiskName = 'vm-app-prod-01-osdisk'; SnapshotName = 'Snapshot-vm-app-prod-01-osdisk-2026-03-05'; Status = 'OK'; Message = $Message; Subscription = 'sub-demo'; ResourceGroup = 'rg-demo'; Timestamp = '2026-03-05 14:07:30'; SnapshotId = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-demo/providers/Microsoft.Compute/snapshots/Snapshot-vm-app-prod-01-osdisk-2026-03-05' }
+            [pscustomobject]@{ VmName = 'vm-app-prod-01'; Role = 'Data'; Lun = 0; DiskName = 'data-a'; SnapshotName = 'Snapshot-data-a-2026-03-05'; Status = 'Failed'; Message = 'Conflict'; Subscription = 'sub-demo'; ResourceGroup = 'rg-demo'; Timestamp = '2026-03-05 14:07:31'; SnapshotId = '' }
         )
         InModuleScope SnapshotVM -Parameters @{ Results = $results; Culture = $Culture; Delimiter = $Delimiter; Path = $Path; ConfigPath = $ConfigPath } {
             param($Results, $Culture, $Delimiter, $Path, $ConfigPath)
@@ -43,17 +43,17 @@ Describe 'Export-SnapshotReport' {
 
     It 'uses ; with the fr-FR culture' {
         $file = Export-TestReport -Culture 'fr-FR'
-        (Get-Content -Path $file -Encoding UTF8)[0] | Should -BeExactly '"VmName";"Role";"Lun";"DiskName";"SnapshotName";"Status";"Message"'
+        (Get-Content -Path $file -Encoding UTF8)[0] | Should -BeExactly '"Timestamp";"VmName";"Subscription";"ResourceGroup";"Role";"Lun";"DiskName";"SnapshotName";"Status";"Message";"SnapshotId"'
     }
 
     It 'uses , with the en-US culture' {
         $file = Export-TestReport -Culture 'en-US'
-        (Get-Content -Path $file -Encoding UTF8)[0] | Should -BeExactly '"VmName","Role","Lun","DiskName","SnapshotName","Status","Message"'
+        (Get-Content -Path $file -Encoding UTF8)[0] | Should -BeExactly '"Timestamp","VmName","Subscription","ResourceGroup","Role","Lun","DiskName","SnapshotName","Status","Message","SnapshotId"'
     }
 
     It 'uses the configured delimiter over the culture' {
         $file = Export-TestReport -Culture 'en-US' -Delimiter ';'
-        (Get-Content -Path $file -Encoding UTF8)[0] | Should -Match '^"VmName";'
+        (Get-Content -Path $file -Encoding UTF8)[0] | Should -Match '^"Timestamp";'
     }
 
     It 'writes one line per result' {
@@ -93,5 +93,14 @@ Describe 'Export-SnapshotReport' {
         $bytes = [IO.File]::ReadAllBytes($file)
         @($bytes[0..2]) | Should -Be @(0xEF, 0xBB, 0xBF)
         (Import-Csv -Path $file -Encoding UTF8)[0].Message | Should -BeExactly 'Accès refusé'
+    }
+
+    It 'writes the subscription, the snapshot group, the time and the ID of each snapshot' {
+        $rows = @(Import-Csv -Path (Export-TestReport))
+        $rows[0].Subscription | Should -BeExactly 'sub-demo'
+        $rows[0].ResourceGroup | Should -BeExactly 'rg-demo'
+        $rows[0].Timestamp | Should -BeExactly '2026-03-05 14:07:30'
+        $rows[0].SnapshotId | Should -BeLike '/subscriptions/*/snapshots/Snapshot-vm-app-prod-01-osdisk-2026-03-05'
+        $rows[1].SnapshotId | Should -BeExactly ''
     }
 }
