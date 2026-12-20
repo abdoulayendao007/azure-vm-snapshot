@@ -294,3 +294,38 @@ Describe 'Resolve-SnapshotTags' {
         (Resolve-TestTags -Config $config -PromptValues @{ createdby = 'jdoe' } -PromptCallback $callback).Tags.CreatedBy | Should -BeExactly 'jdoe'
     }
 }
+
+Describe 'Resolve-SnapshotTags sources' {
+    BeforeEach {
+        InModuleScope SnapshotVM { Clear-SnapshotPromptCache }
+    }
+
+    It 'tells where each tag comes from' {
+        $config = New-TestConfig -CopyAll $true -Rules @(
+            @{ Name = 'CreatedBy'; Source = 'Computed'; Value = 'Account' }
+            @{ Name = 'Team'; Source = 'Fixed'; Value = 'Ops' }
+            @{ Name = 'Owner'; Source = 'Prompt'; Default = 'Team-A' }
+            @{ Name = 'Ticket'; Source = 'Prompt'; Required = $false }
+        )
+        $result = Resolve-TestTags -Config $config -PromptValues @{ Ticket = 'CHG-1'; Extra = 'x' }
+        $result.Sources['CreatedBy'] | Should -BeExactly 'Computed'
+        $result.Sources['Team'] | Should -BeExactly 'Fixed'
+        $result.Sources['Owner'] | Should -BeExactly 'Default'
+        $result.Sources['Ticket'] | Should -BeExactly 'Param'
+        $result.Sources['Extra'] | Should -BeExactly 'Param'
+        $result.Sources['Project'] | Should -BeExactly 'Vm'
+    }
+
+    It 'gives Prompt to a value typed by the user and Vm or Default to a Vm rule' {
+        $config = New-TestConfig -Rules @(
+            @{ Name = 'Owner'; Source = 'Prompt' }
+            @{ Name = 'Project'; Source = 'Vm' }
+            @{ Name = 'Region'; Source = 'Vm'; IfMissing = 'Default'; Default = 'Canada' }
+        )
+        $result = Resolve-TestTags -Config $config -PromptCallback { 'Alex' }
+        $result.Sources['Owner'] | Should -BeExactly 'Prompt'
+        $result.Sources['Project'] | Should -BeExactly 'Vm'
+        $result.Sources['Region'] | Should -BeExactly 'Default'
+        $result.Sources.Keys.Count | Should -Be $result.Tags.Keys.Count
+    }
+}
