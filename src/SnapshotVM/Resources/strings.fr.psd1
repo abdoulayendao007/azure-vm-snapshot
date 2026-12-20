@@ -144,4 +144,12 @@
     GuiOk                   = "OK"
     GuiOtherAccount         = "Autre compte"
     GuiCancel               = "Annuler"
+    GuiOriginVm             = "VM"
+    GuiOriginFixed          = "Fixe"
+    GuiOriginComputed       = "Calculé"
+    GuiOriginDefault        = "Par défaut"
+    GuiOriginTyped          = "Saisi"
+    GuiReasonNoDisk         = "Aucun disque de cette VM ne peut être snapshotté."
+    GuiReasonMissing        = "À remplir : {0}"
+    GuiReasonTagLimit       = "Les snapshots auraient {0} tags, et Azure en accepte {1} au maximum : décochez-en au moins {2}."
 }
