@@ -440,6 +440,19 @@ Describe 'Show-SnapshotVM' {
             $shown.Value | Should -Be 'Production'
         }
 
+        It 'keeps the environment readable on the selected row' {
+            $setter = Invoke-Gui {
+                $style = (Get-GuiEnvironmentColumn).ElementStyle
+                $trigger = @($style.Triggers | Where-Object { $_.Binding.Path.Path -eq 'IsSelected' -and [string]$_.Value -eq 'True' })[0]
+                $foreground = @($trigger.Setters | Where-Object { $_.Property.Name -eq 'Foreground' })[0]
+                $binding = $foreground.Value
+                [pscustomobject]@{ Path = $binding.Path.Path; Ancestor = [string]$binding.RelativeSource.AncestorType }
+            }
+            # The same colour as the other cells of the row: readable on the active (blue) and inactive (grey) selection
+            $setter.Path | Should -Be 'Foreground'
+            $setter.Ancestor | Should -Be 'System.Windows.Controls.DataGridCell'
+        }
+
         It 'gives every column of both grids an ellipsis and the full text in a tooltip' {
             $columns = Invoke-Gui {
                 foreach ($grid in $script:Gui.Ui.GridVms, $script:Gui.Ui.GridResults) {

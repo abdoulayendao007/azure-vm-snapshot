@@ -84,6 +84,12 @@
             <Style TargetType="TextBlock" BasedOn="{StaticResource Cell}">
               <Setter Property="Foreground" Value="{Binding EnvironmentColor}"/>
               <Setter Property="FontWeight" Value="SemiBold"/>
+              <Style.Triggers>
+                <!-- On the selected row, the text follows the other cells: white on blue, black on grey when the window is inactive -->
+                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                  <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridCell}}"/>
+                </DataTrigger>
+              </Style.Triggers>
             </Style>
           </DataGridTextColumn.ElementStyle>
         </DataGridTextColumn>
