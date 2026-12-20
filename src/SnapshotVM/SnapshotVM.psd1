@@ -12,12 +12,14 @@
     PowerShellVersion    = '5.1'
     CompatiblePSEditions = @('Desktop', 'Core')
 
-    # Minimum versions: Az.Compute 4.21.0 added -PublicNetworkAccess to New-AzSnapshotConfig,
-    # Az.Compute 4.21.0 itself needs Az.Accounts 2.7.0, and Az.ResourceGraph 0.11.0 has the current output type of Search-AzGraph
+    # Minimum versions: the modules of Az 12.0.0, released and tested together. Az.Accounts 3.0.0 is the first
+    # version with both sign-in settings the module turns off (EnableLoginByWam since 2.11.0, LoginExperienceV2
+    # since 3.0.0) and accepts a tenant domain since 2.10.2; Az.Compute has -PublicNetworkAccess since 4.21.0.
+    # Every cmdlet, parameter and property used is checked by tests\AzContract.Tests.ps1, also on these versions.
     RequiredModules      = @(
-        @{ ModuleName = 'Az.Accounts'; ModuleVersion = '2.7.0' }
-        @{ ModuleName = 'Az.Compute'; ModuleVersion = '4.21.0' }
-        @{ ModuleName = 'Az.ResourceGraph'; ModuleVersion = '0.11.0' }
+        @{ ModuleName = 'Az.Accounts'; ModuleVersion = '3.0.0' }
+        @{ ModuleName = 'Az.Compute'; ModuleVersion = '8.0.0' }
+        @{ ModuleName = 'Az.ResourceGraph'; ModuleVersion = '1.0.0' }
     )
 
     FunctionsToExport    = @('Invoke-SnapshotVM', 'Show-SnapshotVM')

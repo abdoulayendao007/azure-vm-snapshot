@@ -33,9 +33,10 @@ Describe 'The module manifest' {
     It 'requires the Az modules with a minimum version' {
         $required = @{}
         foreach ($module in $script:Manifest.RequiredModules) { $required[$module.ModuleName] = $module.ModuleVersion }
-        $required['Az.Accounts'] | Should -BeExactly '2.7.0'
-        $required['Az.Compute'] | Should -BeExactly '4.21.0'
-        $required['Az.ResourceGraph'] | Should -BeExactly '0.11.0'
+        # The modules of Az 12.0.0: change them only together with the minimum-version job of the CI
+        $required['Az.Accounts'] | Should -BeExactly '3.0.0'
+        $required['Az.Compute'] | Should -BeExactly '8.0.0'
+        $required['Az.ResourceGraph'] | Should -BeExactly '1.0.0'
         $required.Count | Should -Be 3
     }
 
