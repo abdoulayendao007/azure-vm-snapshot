@@ -1,0 +1,10 @@
+# Line endings: Windows PowerShell 5.1 and .cmd launchers expect CRLF
+* text=auto
+*.ps1  text eol=crlf
+*.psm1 text eol=crlf
+*.psd1 text eol=crlf
+*.cmd  text eol=crlf
+*.xaml text eol=crlf
+*.cs   text eol=crlf
+*.png  binary
+*.jpg  binary
