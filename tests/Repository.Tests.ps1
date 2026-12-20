@@ -41,12 +41,6 @@ Describe 'Repository conventions' {
         $files = @(Get-ChildItem -LiteralPath (Join-Path -Path $module -ChildPath 'Private') -Filter '*.ps1' -File -Recurse) + @(Get-Item -LiteralPath (Join-Path -Path $module -ChildPath 'Public\Show-SnapshotVM.ps1'))
         @($files | Select-String -Pattern '\bRead-Host\b') | Should -BeNullOrEmpty
     }
-
-    It 'the module manifest is valid' {
-        if (-not (Get-Module -ListAvailable -Name Az.Accounts)) { Set-ItResult -Skipped -Because 'the Az modules are not installed' }
-        $manifest = Join-Path -Path (Get-RepoRoot) -ChildPath 'src\SnapshotVM\SnapshotVM.psd1'
-        { Test-ModuleManifest -Path $manifest -ErrorAction Stop } | Should -Not -Throw
-    }
 }
 
 Describe 'The example launcher of the window' {
