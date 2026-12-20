@@ -58,6 +58,24 @@ Describe 'ConvertTo-GuiVmRow' {
         $row.EnvironmentColor | Should -Match '^#[0-9A-F]{6}$'
     }
 
+    It 'shows the Environment tag of the VM when detection by name is off' {
+        $row = Invoke-InModule -Parameters @{ Vm = (New-TestVm -Name 'vm-x' -Tags @{ environment = 'Production'; Project = 'Demo' }); Config = (New-TestConfig -Environment $false) } {
+            ConvertTo-GuiVmRow -Vm $Parameters.Vm -Config $Parameters.Config
+        }
+        $row.Environment | Should -Be 'Production'
+        $row.EnvironmentColor | Should -Be '#C62828'
+    }
+
+    It 'keeps the detection by name first, and reads the tag named by Environment.VmTag' {
+        $rows = Invoke-InModule -Parameters @{ Detected = (New-TestVm -Name 'vm-app-dev-01' -Tags @{ Environment = 'Production' }); Custom = (New-TestVm -Name 'vm-x' -Tags @{ Env = 'Test' }) ; On = (New-TestConfig); Off = (New-TestConfig -Environment $false) } {
+            $off = $Parameters.Off
+            $off.Environment.VmTag = 'Env'
+            @((ConvertTo-GuiVmRow -Vm $Parameters.Detected -Config $Parameters.On), (ConvertTo-GuiVmRow -Vm $Parameters.Custom -Config $off))
+        }
+        $rows[0].Environment | Should -Be 'Development'
+        $rows[1].Environment | Should -Be 'Test'
+    }
+
     It 'leaves the environment empty when detection is off' {
         $row = Invoke-InModule { param($Vm, $Config) ConvertTo-GuiVmRow -Vm $Vm -Config $Config } @{ Vm = (New-TestVm); Config = (New-TestConfig -Environment $false) }
         $row.Environment | Should -BeExactly ''

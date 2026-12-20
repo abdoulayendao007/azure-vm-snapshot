@@ -37,6 +37,7 @@
         Map     = @{ prod = 'Production'; acc = 'Acceptance'; dev = 'Development' }
         Default = 'Unknown'                  # value when the pattern does not match
         Colors  = @{ Production = 'Red'; Acceptance = 'Yellow'; Development = 'Cyan' }  # console color of each environment in the VM list (others: Gray)
+        VmTag   = 'Environment'              # tag of the VM shown in the window when detection is off ('' = none)
     }
 
     Report = @{

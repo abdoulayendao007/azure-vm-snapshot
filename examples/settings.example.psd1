@@ -70,6 +70,7 @@
         Map     = @{ prod = 'Production'; acc = 'Acceptation'; dev = 'Developpement' }
         Default = 'Inconnu'                  # valeur si le motif ne correspond pas
         Colors  = @{ Production = 'Red'; Acceptation = 'Yellow'; Developpement = 'Cyan' }  # couleur de chaque environnement dans la liste des VM (les autres : Gray)
+        VmTag   = 'Environment'              # tag de la VM affiché dans la fenêtre quand la détection est désactivée ('' = aucun)
     }
 
     Report = @{

@@ -348,9 +348,146 @@ Describe 'Show-SnapshotVM' {
             Should -Invoke Get-AzVM -ModuleName SnapshotVM -Times 0
         }
     }
+    Context 'lab fixes' {
+        It 'drops a click made while the window was blocked by the sign-in, and signs in only once' {
+            Mock -CommandName Connect-AzAccount -ModuleName SnapshotVM -MockWith {
+                # A click made while the window is blocked is delivered later, as the input system would: only to an enabled button
+                $gui = & (Get-Module -Name SnapshotVM) { $script:Gui }
+                $button = $gui.Ui.BtnAccount
+                $null = $gui.Window.Dispatcher.BeginInvoke([Action] {
+                        if ($button.IsEnabled) { $button.RaiseEvent((New-Object -TypeName Windows.RoutedEventArgs -ArgumentList ([Windows.Controls.Primitives.ButtonBase]::ClickEvent))) }
+                    }.GetNewClosure(), [Windows.Threading.DispatcherPriority]::Input)
+            }
+            $state = Invoke-Gui {
+                Connect-GuiSession -Reconnect
+                Update-GuiView
+                $names = 'BtnAccount', 'BtnSearch', 'TxtSearch', 'GridVms', 'ListSubscriptions'
+                [pscustomobject]@{ Busy = $script:Gui.Busy; Disabled = @($names | Where-Object { -not $script:Gui.Ui[$_].IsEnabled }); Session = $script:Gui.Session }
+            }
+            Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 1 -Exactly
+            $state.Busy | Should -BeFalse
+            $state.Disabled | Should -BeNullOrEmpty
+            $state.Session | Should -Not -BeNullOrEmpty
+        }
+
+        It 'gives the window back after a change of account that <Case>' -TestCases @(
+            @{ Case = 'succeeds'; Outcome = 'ok' }
+            @{ Case = 'fails'; Outcome = 'throw' }
+            @{ Case = 'is cancelled'; Outcome = 'cancel' }
+        ) {
+            param($Case, $Outcome)
+            if ($Outcome -eq 'throw') { Mock -CommandName Connect-AzAccount -ModuleName SnapshotVM -MockWith { throw 'AADSTS50058: sign-in failed.' } }
+            if ($Outcome -eq 'cancel') { Mock -CommandName Initialize-AzSession -ModuleName SnapshotVM -MockWith { $null } }
+            $state = Invoke-Gui {
+                Connect-GuiSession -Reconnect
+                $names = 'BtnAccount', 'BtnSearch', 'TxtSearch', 'GridVms', 'ListSubscriptions'
+                [pscustomobject]@{ Busy = $script:Gui.Busy; Disabled = @($names | Where-Object { -not $script:Gui.Ui[$_].IsEnabled }) }
+            }
+            $state.Busy | Should -BeFalse
+            $state.Disabled | Should -BeNullOrEmpty
+        }
+
+        It 'shows and confirms the final names, with the time when the name of the day is taken' {
+            $global:SnapshotVMTestCreated = New-Object -TypeName 'System.Collections.Generic.List[string]'
+            Mock -CommandName New-AzSnapshot -ModuleName SnapshotVM -MockWith { $global:SnapshotVMTestCreated.Add($SnapshotName); [pscustomobject]@{ Id = 1; Name = $SnapshotName; State = 'Completed' } }
+            Mock -CommandName Get-AzSnapshot -ModuleName SnapshotVM -MockWith { if ($global:SnapshotVMTestCreated -contains $SnapshotName) { [pscustomobject]@{ Name = $SnapshotName } } }
+            Mock -CommandName Show-GuiMessage -ModuleName SnapshotVM -MockWith { $global:SnapshotVMTestQuestions += , $Text; $true }
+            $global:SnapshotVMTestQuestions = @()
+            try {
+                $state = Invoke-Gui {
+                    Connect-GuiSession
+                    $script:Gui.Ui.TxtSearch.Text = 'app'
+                    Invoke-GuiSearch
+                    Select-GuiVm -Row $script:Gui.Ui.GridVms.Items[0]
+                    Start-GuiSnapshot
+                    Complete-GuiSnapshot
+                    $shown = @($script:Gui.Ui.ListDisks.Items)
+                    Start-GuiSnapshot
+                    Complete-GuiSnapshot
+                    [pscustomobject]@{ Shown = $shown }
+                }
+                $second = @($global:SnapshotVMTestCreated | Select-Object -Skip 3)
+                $second.Count | Should -Be 3
+                foreach ($name in $second) {
+                    $name | Should -Match '-\d{4}-\d{2}-\d{2}-\d{4}$'
+                    ($state.Shown -join "`n") | Should -BeLike "*$name*"
+                    $global:SnapshotVMTestQuestions[2] | Should -BeLike "*$name*"
+                }
+            }
+            finally { Remove-Variable -Name SnapshotVMTestCreated, SnapshotVMTestQuestions -Scope Global -ErrorAction SilentlyContinue }
+        }
+
+        It 'hides the Environment column when no VM found has an environment, and shows it otherwise' {
+            $hidden = Invoke-Gui {
+                Connect-GuiSession
+                $script:Gui.Ui.TxtSearch.Text = 'app'
+                Invoke-GuiSearch
+                [string](Get-GuiEnvironmentColumn).Visibility
+            }
+            Mock -CommandName Search-AzGraph -ModuleName SnapshotVM -MockWith {
+                $row = New-GraphRow
+                $row.tags = [pscustomobject]@{ Environment = 'Production' }
+                [pscustomobject]@{ Data = @($row); SkipToken = $null }
+            }
+            $shown = Invoke-Gui {
+                Connect-GuiSession
+                $script:Gui.Ui.TxtSearch.Text = 'app'
+                Invoke-GuiSearch
+                [pscustomobject]@{ Visibility = [string](Get-GuiEnvironmentColumn).Visibility; Value = $script:Gui.Ui.GridVms.Items[0].Environment }
+            }
+            $hidden | Should -Be 'Collapsed'
+            $shown.Visibility | Should -Be 'Visible'
+            $shown.Value | Should -Be 'Production'
+        }
+
+        It 'gives every column of both grids an ellipsis and the full text in a tooltip' {
+            $columns = Invoke-Gui {
+                foreach ($grid in $script:Gui.Ui.GridVms, $script:Gui.Ui.GridResults) {
+                    foreach ($column in $grid.Columns) {
+                        $setters = @($column.ElementStyle.Setters) + @($column.ElementStyle.BasedOn.Setters)
+                        [pscustomobject]@{
+                            Header   = [string]$column.Header
+                            Tooltip  = @($setters | Where-Object { $_.Property.Name -eq 'ToolTip' }).Count
+                            Ellipsis = @($setters | Where-Object { $_.Property.Name -eq 'TextTrimming' }).Count
+                        }
+                    }
+                }
+            }
+            @($columns).Count | Should -Be 12
+            @($columns | Where-Object { $_.Tooltip -lt 1 -or $_.Ellipsis -lt 1 }).Header | Should -BeNullOrEmpty
+        }
+
+        It 'opens within the work area of a 1080p screen at <Scale> %, centred, and stays resizable without any maximum' -TestCases @(
+            @{ Scale = 100; Width = 1920; Height = 1040 }
+            @{ Scale = 125; Width = 1536; Height = 832 }
+            @{ Scale = 150; Width = 1280; Height = 693.33 }
+        ) {
+            param($Scale, $Width, $Height)
+            $size = Invoke-Gui -Rules @() ([scriptblock]::Create(@"
+                `$area = New-Object -TypeName Windows.Rect -ArgumentList 0, 0, $Width, $Height
+                Set-GuiWindowSize -Window `$script:Gui.Window -WorkArea `$area
+                `$w = `$script:Gui.Window
+                [pscustomobject]@{ Left = `$w.Left; Top = `$w.Top; Width = `$w.Width; Height = `$w.Height; MinWidth = `$w.MinWidth; MinHeight = `$w.MinHeight
+                    MaxWidth = `$w.MaxWidth; MaxHeight = `$w.MaxHeight; Resize = [string]`$w.ResizeMode }
+"@))
+            $size.Width | Should -BeLessOrEqual $Width
+            $size.Height | Should -BeLessOrEqual $Height
+            $size.MinWidth | Should -BeLessOrEqual $size.Width
+            $size.MinHeight | Should -BeLessOrEqual $size.Height
+            $size.Left | Should -BeGreaterOrEqual 0
+            $size.Top | Should -BeGreaterOrEqual 0
+            ($size.Left + $size.Width) | Should -BeLessOrEqual $Width
+            ($size.Top + $size.Height) | Should -BeLessOrEqual $Height
+            [Math]::Abs(($Width - $size.Width) / 2 - $size.Left) | Should -BeLessThan 1
+            [double]::IsPositiveInfinity($size.MaxWidth) | Should -BeTrue
+            [double]::IsPositiveInfinity($size.MaxHeight) | Should -BeTrue
+            $size.Resize | Should -Be 'CanResize'
+        }
+    }
 }
 
 Describe 'Show-SnapshotVM checks' {
+
 
     It 'stops with a clear message, without any window, where WPF cannot run' {
         Mock -CommandName Get-GuiUnsupportedReason -ModuleName SnapshotVM -MockWith { 'GuiWindowsOnly' }
@@ -358,6 +495,11 @@ Describe 'Show-SnapshotVM checks' {
         Mock -CommandName Get-UICulture -ModuleName SnapshotVM -MockWith { [cultureinfo]'en-US' }
         { Show-SnapshotVM } | Should -Throw -ExpectedMessage '*Windows*Invoke-SnapshotVM*'
         Should -Invoke New-SnapshotWindow -ModuleName SnapshotVM -Times 0
+    }
+
+    It 'lets the user share the height between the VM list and the details' {
+        $xaml = [IO.File]::ReadAllText((Join-Path -Path (Get-RepoRoot) -ChildPath 'src\SnapshotVM\Gui\MainWindow.xaml'))
+        $xaml | Should -Match '<GridSplitter[^>]*ResizeDirection="Rows"'
     }
 
     It 'uses only controls that exist in the XAML' {

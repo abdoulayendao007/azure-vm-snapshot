@@ -20,6 +20,8 @@
         $ui[$name] = $window.FindName($name)
     }
 
+    Set-GuiWindowSize -Window $window -WorkArea ([Windows.SystemParameters]::WorkArea)
+
     $script:Gui = [pscustomobject]@{
         Window = $window; Ui = $ui; Config = $Config; TenantId = $TenantId; Session = $null
         Row = $null; Plan = $null; Fields = @(); Boxes = @{}; Prompt = @{}; Removed = @(); Date = Get-Date
@@ -59,14 +61,25 @@ function Update-GuiView {
 function Set-GuiBusy {
     param([bool]$On, [string]$Text)
 
-    $script:Gui.Busy = $On
     $ui = $script:Gui.Ui
+    $controls = 'BtnSignIn', 'BtnAccount', 'BtnSearch', 'TxtSearch', 'GridVms', 'ListSubscriptions'
+    if (-not $On) {
+        # Clicks made while an Azure call blocked the window are still queued: they reach the controls
+        # while they are still disabled, and do nothing (one of them started a second sign-in that froze the window)
+        $script:Gui.Busy = $true
+        foreach ($name in $controls) { $ui[$name].IsEnabled = $false }
+        $ui.BtnCreate.IsEnabled = $false
+        $ui.PanelTags.IsEnabled = $false
+        Update-GuiView
+    }
+    $script:Gui.Busy = $On
     $ui.TxtStatus.Text = $(if ($Text) { $Text } else { Get-SnapshotMessage 'GuiReady' })
     $script:Gui.Window.Cursor = $(if ($On) { [Windows.Input.Cursors]::Wait } else { $null })
-    foreach ($name in 'BtnSignIn', 'BtnAccount', 'BtnSearch', 'TxtSearch', 'GridVms', 'ListSubscriptions') { $ui[$name].IsEnabled = -not $On }
+    foreach ($name in $controls) { $ui[$name].IsEnabled = -not $On }
     $ui.PanelTags.IsEnabled = (-not $On) -and ($null -ne $script:Gui.Plan)
     Update-GuiReadiness
-    Update-GuiView
+    # Draws the window before the blocking call; once given back, nothing queued is processed here any more
+    if ($On) { Update-GuiView }
 }
 
 function Invoke-GuiSafe {
@@ -91,6 +104,8 @@ function Connect-GuiSession {
     #>
     param([switch]$Reconnect)
 
+    # Never two Azure actions at once: an action asked while another runs is ignored
+    if ($script:Gui.Busy) { return }
     $ui = $script:Gui.Ui
     Set-GuiBusy -On $true -Text (Get-SnapshotMessage 'GuiConnecting')
     $notify = {
@@ -142,6 +157,7 @@ function Connect-GuiSession {
 }
 
 function Invoke-GuiSearch {
+    if ($script:Gui.Busy) { return }
     $ui = $script:Gui.Ui
     if (-not $script:Gui.Session) { $ui.TxtStatus.Text = Get-SnapshotMessage 'GuiSignInFirst'; return }
     $pattern = ([string]$ui.TxtSearch.Text).Trim()
@@ -155,8 +171,16 @@ function Invoke-GuiSearch {
     $vms = @(Find-VmByName -Pattern $pattern -Session $script:Gui.Session -Mode $script:Gui.Config.Search.Mode -SubscriptionId $ids)
     $rows = @($vms | ForEach-Object { ConvertTo-GuiVmRow -Vm $_ -Config $script:Gui.Config })
     $ui.GridVms.ItemsSource = $rows
+    # The Environment column is shown only when at least one VM found has an environment
+    $hasEnvironment = @($rows | Where-Object { $_.Environment }).Count -gt 0
+    (Get-GuiEnvironmentColumn).Visibility = $(if ($hasEnvironment) { [Windows.Visibility]::Visible } else { [Windows.Visibility]::Collapsed })
     $ui.TxtResultCount.Text = $(if ($rows.Count -gt 0) { Get-SnapshotMessage 'GuiVmCount' $rows.Count } else { Get-SnapshotMessage 'NoVmFound' $pattern })
     Set-GuiBusy -On $false
+}
+
+function Get-GuiEnvironmentColumn {
+    # The Environment column of the VM grid, found by its binding
+    @($script:Gui.Ui.GridVms.Columns | Where-Object { $_.Binding -and $_.Binding.Path.Path -eq 'Environment' })[0]
 }
 
 function Invoke-GuiSearchKey {
@@ -361,17 +385,22 @@ function Start-GuiSnapshot {
     #>
     if ($script:Gui.Busy -or -not $script:Gui.Row) { return }
 
-    # Planned again with the final values and a fresh date: the names stay free and the dates right
+    # Planned again with the final values and a fresh date: the names stay free and the dates right.
+    # The disks on screen show these final names, and the question lists them: what is shown is what is created.
+    Set-GuiBusy -On $true -Text (Get-SnapshotMessage 'GuiLoadingVm' $script:Gui.Row.Name)
     $script:Gui.Date = Get-Date
     $plan = New-GuiPlan
+    $script:Gui.Plan = $plan
+    Show-GuiVm -Row $script:Gui.Row -Plan $plan
+    Set-GuiBusy -On $false
     # Readiness follows the fields on screen: a required field left empty stays missing, even with a default
     $ready = Test-SnapshotReady -Plan $plan -Fields @($script:Gui.Fields)
     if (-not $ready.CanCreate) { $null = Show-GuiMessage -Text $ready.Reason -Icon 'Warning'; return }
 
-    $question = Get-SnapshotMessage 'GuiConfirmCreate' $plan.ToCreate $plan.Vm.Name
+    $names = @($plan.Items | Where-Object { -not $_.Disk.Skip -and -not $_.Error } | ForEach-Object { '  {0}' -f $_.Name })
+    $question = @(Get-SnapshotMessage 'GuiConfirmCreate' $plan.ToCreate $plan.Vm.Name) + @('') + $names -join [Environment]::NewLine
     if (-not (Show-GuiMessage -Text $question -Icon 'Question' -YesNo)) { Write-GuiLog (Get-SnapshotMessage 'Cancelled'); return }
 
-    $script:Gui.Plan = $plan
     $script:Gui.Ui.GridResults.ItemsSource = $null
     Set-GuiBusy -On $true -Text (Get-SnapshotMessage 'GuiCreating' $plan.ToCreate)
     $start = Start-SnapshotPlan -Plan $plan -Config $script:Gui.Config
@@ -419,6 +448,14 @@ function Complete-GuiSnapshot {
         $report = Export-SnapshotReport -Results $script:Gui.Results -VmName $plan.Vm.Name -Config $script:Gui.Config -Date $script:Gui.Date
         Write-GuiLog (Get-SnapshotMessage 'ReportWritten' $report)
     }
+    # The names of this run are now taken: the disks on screen show those of the next run
+    try {
+        $script:Gui.Date = Get-Date
+        $next = New-GuiPlan
+        $script:Gui.Plan = $next
+        Show-GuiVm -Row $script:Gui.Row -Plan $next
+    }
+    catch { Write-GuiLog ('{0} {1}' -f (Get-SnapshotMessage 'GuiError'), $_.Exception.Message) }
     Set-GuiBusy -On $false
 
     $ok = @($script:Gui.Results | Where-Object { $_.Status -eq 'OK' }).Count
@@ -442,4 +479,26 @@ function Restore-GuiContext {
     if (-not ($script:Gui -and $script:Gui.Session -and $script:Gui.Session.Context)) { return }
     try { $null = Set-AzContext -Context $script:Gui.Session.Context -Scope Process -WhatIf:$false -Confirm:$false -ErrorAction Stop }
     catch { Write-Verbose $_.Exception.Message }
+}
+
+function Set-GuiWindowSize {
+    <#
+    .SYNOPSIS
+        Opens the window centred and never larger than the work area of the screen (taskbar excluded).
+    .DESCRIPTION
+        At 150 % scaling, a 1080p screen leaves about 1280 x 690 units: a fixed 1100 x 900 window went
+        off the screen. Only the opening size is limited: the window can still be resized and maximized.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][Windows.Window]$Window,
+        [Parameter(Mandatory = $true)][Windows.Rect]$WorkArea
+    )
+
+    $Window.MinWidth = [Math]::Min(900, $WorkArea.Width)
+    $Window.MinHeight = [Math]::Min(600, $WorkArea.Height)
+    $Window.Width = [Math]::Min(1100, $WorkArea.Width)
+    $Window.Height = [Math]::Min(900, $WorkArea.Height)
+    $Window.WindowStartupLocation = [Windows.WindowStartupLocation]::Manual
+    $Window.Left = $WorkArea.Left + ($WorkArea.Width - $Window.Width) / 2
+    $Window.Top = $WorkArea.Top + ($WorkArea.Height - $Window.Height) / 2
 }

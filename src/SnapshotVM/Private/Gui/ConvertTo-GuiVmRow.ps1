@@ -19,7 +19,13 @@
         DarkYellow = '#B8860B'; Gray = '#6B6B6B'; DarkGray = '#555555'; Blue = '#1F5FBF'; Green = '#1B7F3B'; Cyan = '#007C91'
         Red = '#C62828'; Magenta = '#AD1457'; Yellow = '#B58900'; White = '#333333'
     }
-    $environment = Get-VmEnvironment -VmName $Vm.Name -Config $Config
+    $environment = if ($Config.Environment.Enabled) { Get-VmEnvironment -VmName $Vm.Name -Config $Config } else { '' }
+    # Without detection by name, the window shows the environment tag of the VM (display only: no tag depends on it)
+    $tagName = if ($Config.Environment.ContainsKey('VmTag')) { [string]$Config.Environment.VmTag } else { 'Environment' }
+    if (-not $environment -and $tagName -and $Vm.Tags -is [System.Collections.IDictionary]) {
+        $key = @($Vm.Tags.Keys | Where-Object { [string]$_ -ieq $tagName } | Select-Object -First 1)
+        if ($key.Count -gt 0) { $environment = [string]$Vm.Tags[$key[0]] }
+    }
     $color = '#333333'
     if ($environment -and $Config.Environment.Colors -is [hashtable] -and $Config.Environment.Colors.ContainsKey($environment)) {
         $name = [string]$Config.Environment.Colors[$environment]
