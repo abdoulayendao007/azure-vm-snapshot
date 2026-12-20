@@ -1,0 +1,306 @@
+﻿BeforeAll {
+    . (Join-Path -Path $PSScriptRoot -ChildPath '_Helpers\TestHelpers.ps1')
+    . (Join-Path -Path $PSScriptRoot -ChildPath '_Helpers\AzStubs.ps1')
+    Import-SnapshotModule
+
+    $script:Sub1 = '00000000-0000-0000-0000-000000000001'
+    $script:Sub2 = '00000000-0000-0000-0000-000000000002'
+    $script:CanCreateWindow = ($env:OS -eq 'Windows_NT') -and ([Threading.Thread]::CurrentThread.ApartmentState -eq 'STA')
+    if ($script:CanCreateWindow) { Add-Type -AssemblyName PresentationFramework }
+
+    function New-GraphRow {
+        param([string]$Name = 'vm-app-prod-01', [string]$SubscriptionId = $script:Sub1)
+        [pscustomobject]@{
+            name = $Name; resourceGroup = 'rg-demo'; subscriptionId = $SubscriptionId; location = 'canadacentral'
+            id = "/subscriptions/$SubscriptionId/resourceGroups/rg-demo/providers/Microsoft.Compute/virtualMachines/$Name"
+            tags = [pscustomobject]@{ Project = 'Demo' }; vmSize = 'Standard_B2s'; osType = 'Linux'; diskCount = 4; powerState = 'PowerState/running'
+        }
+    }
+
+    function New-ManagedDisk {
+        param([int]$Lun, [string]$Name)
+        [pscustomobject]@{ Lun = $Lun; Name = $Name; DiffDiskSettings = $null; ManagedDisk = [pscustomobject]@{ Id = "/subscriptions/$script:Sub1/resourceGroups/rg-demo/providers/Microsoft.Compute/disks/$Name" } }
+    }
+
+    # OS disk, two managed data disks and one unmanaged disk
+    function New-FakeAzVm {
+        [pscustomobject]@{ StorageProfile = [pscustomobject]@{
+                OsDisk    = (New-ManagedDisk -Lun 0 -Name 'vm-app-prod-01-osdisk')
+                DataDisks = @((New-ManagedDisk -Lun 0 -Name 'data-a'), (New-ManagedDisk -Lun 1 -Name 'data-b'), [pscustomobject]@{ Lun = 2; Name = 'legacy-vhd'; ManagedDisk = $null })
+            }
+        }
+    }
+
+    # Runs a script block in the module, on a fresh window that is never shown
+    function Invoke-Gui {
+        param([scriptblock]$Script, [object[]]$Rules)
+        InModuleScope SnapshotVM -Parameters @{ Script = $Script; Rules = $Rules } {
+            param($Script, $Rules)
+            $config = Get-SnapshotConfig
+            if ($Rules) { $config.Tags.Rules = @($config.Tags.Rules) + $Rules }
+            $null = New-SnapshotWindow -Config $config
+            try { & ([scriptblock]::Create($Script.ToString())) }
+            finally {
+                if ($script:Gui.Timer) { $script:Gui.Timer.Stop() }
+                $script:Gui.Window.Close()
+            }
+        }
+    }
+}
+
+Describe 'Show-SnapshotVM' {
+    BeforeEach {
+        if (-not $script:CanCreateWindow) { Set-ItResult -Skipped -Because 'WPF needs Windows and an STA thread'; return }
+        $env:SNAPSHOTVM_TEST_SAVED = $env:SNAPSHOTVM_CONFIG
+        $env:SNAPSHOTVM_CONFIG = $null
+        $documents = Join-Path -Path $TestDrive -ChildPath ('docs-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $documents | Out-Null
+        InModuleScope SnapshotVM { Clear-SnapshotPromptCache }
+
+        Mock -CommandName Get-DocumentsFolder -ModuleName SnapshotVM -MockWith { $documents }.GetNewClosure()
+        Mock -CommandName Get-UICulture -ModuleName SnapshotVM -MockWith { [cultureinfo]'en-US' }
+        Mock -CommandName Show-GuiMessage -ModuleName SnapshotVM -MockWith { $true }
+        Mock -CommandName Update-AzConfig -ModuleName SnapshotVM -MockWith { }
+        Mock -CommandName Get-AzContext -ModuleName SnapshotVM -MockWith {
+            [pscustomobject]@{ Name = 'original'; Account = [pscustomobject]@{ Id = 'user@example.invalid' }; Tenant = [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000009' } }
+        }
+        Mock -CommandName Get-AzSubscription -ModuleName SnapshotVM -MockWith {
+            [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000001'; Name = 'sub-demo'; State = 'Enabled' }
+            [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000002'; Name = 'sub-lab'; State = 'Enabled' }
+        }
+        Mock -CommandName Get-AzTenant -ModuleName SnapshotVM -MockWith { [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000009'; Name = 'Lab tenant'; DefaultDomain = 'lab.example.invalid' } }
+        Mock -CommandName Set-AzContext -ModuleName SnapshotVM -MockWith { }
+        Mock -CommandName Search-AzGraph -ModuleName SnapshotVM -MockWith { [pscustomobject]@{ Data = @(New-GraphRow); SkipToken = $null } }
+        Mock -CommandName Get-AzVM -ModuleName SnapshotVM -MockWith { New-FakeAzVm }
+        Mock -CommandName Get-AzDisk -ModuleName SnapshotVM -MockWith {
+            [pscustomobject]@{
+                Name = $DiskName; Location = 'canadacentral'; DiskSizeGB = 64; Sku = [pscustomobject]@{ Name = 'Premium_LRS' }
+                Id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/$ResourceGroupName/providers/Microsoft.Compute/disks/$DiskName"
+            }
+        }
+        Mock -CommandName Get-AzSnapshot -ModuleName SnapshotVM -MockWith { $null }
+        Mock -CommandName New-AzSnapshotConfig -ModuleName SnapshotVM -MockWith {
+            # As strict as the real cmdlet: a [hashtable] of real strings only
+            if ($PSBoundParameters.ContainsKey('Tag')) { Assert-StrictTagTable -Tag $Tag }
+            [pscustomobject]@{ Tag = $Tag }
+        }
+        Mock -CommandName New-AzSnapshot -ModuleName SnapshotVM -MockWith { [pscustomobject]@{ Id = 1; Name = $SnapshotName; State = 'Completed' } }
+        Mock -CommandName Wait-Job -ModuleName SnapshotVM -RemoveParameterType Job -MockWith { $Job }
+        Mock -CommandName Receive-Job -ModuleName SnapshotVM -RemoveParameterType Job -MockWith { }
+        Mock -CommandName Remove-Job -ModuleName SnapshotVM -RemoveParameterType Job -MockWith { }
+    }
+
+    AfterEach {
+        $env:SNAPSHOTVM_CONFIG = $env:SNAPSHOTVM_TEST_SAVED
+        $env:SNAPSHOTVM_TEST_SAVED = $null
+    }
+
+    Context 'connection' {
+        It 'shows the account and the tenant, and ticks every subscription' {
+            $state = Invoke-Gui {
+                Connect-GuiSession
+                [pscustomobject]@{
+                    Account = $script:Gui.Ui.TxtAccount.Text; SignIn = $script:Gui.Ui.BtnSignIn.Visibility
+                    Subscriptions = @($script:Gui.Ui.ListSubscriptions.Items | ForEach-Object { '{0}={1}' -f $_.Content, $_.IsChecked })
+                }
+            }
+            $state.Account | Should -BeLike '*user@example.invalid*Lab tenant*'
+            [string]$state.SignIn | Should -BeExactly 'Collapsed'
+            $state.Subscriptions | Should -Be @('sub-demo=True', 'sub-lab=True')
+            Should -Invoke Update-AzConfig -ModuleName SnapshotVM -Times 0
+        }
+
+        It 'keeps the window usable with a sign-in button when the sign-in is refused' {
+            Mock -CommandName Get-AzContext -ModuleName SnapshotVM -MockWith { $null }
+            Mock -CommandName Connect-AzAccount -ModuleName SnapshotVM -MockWith { throw 'AADSTS90002: Tenant not found.' }
+            $state = Invoke-Gui {
+                Connect-GuiSession
+                [pscustomobject]@{ Session = $script:Gui.Session; SignIn = $script:Gui.Ui.BtnSignIn.Visibility; Log = $script:Gui.Ui.TxtLog.Text; Busy = $script:Gui.Busy }
+            }
+            $state.Session | Should -BeNullOrEmpty
+            [string]$state.SignIn | Should -BeExactly 'Visible'
+            $state.Log | Should -BeLike '*AADSTS90002*'
+            $state.Busy | Should -BeFalse
+        }
+    }
+
+    Context 'search' {
+        It 'fills the grid and counts the VMs' {
+            $state = Invoke-Gui {
+                Connect-GuiSession
+                $script:Gui.Ui.TxtSearch.Text = 'app'
+                Invoke-GuiSearch
+                [pscustomobject]@{ Count = $script:Gui.Ui.GridVms.Items.Count; Text = $script:Gui.Ui.TxtResultCount.Text; First = $script:Gui.Ui.GridVms.Items[0].Name }
+            }
+            $state.Count | Should -Be 1
+            $state.First | Should -BeExactly 'vm-app-prod-01'
+            $state.Text | Should -BeLike '1 VM*'
+        }
+
+        It 'searches only in the ticked subscriptions' {
+            $null = Invoke-Gui {
+                Connect-GuiSession
+                $script:Gui.Ui.ListSubscriptions.Items[1].IsChecked = $false
+                $script:Gui.Ui.TxtSearch.Text = 'app'
+                Invoke-GuiSearch
+            }
+            Should -Invoke Search-AzGraph -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { @($Subscription) -contains $script:Sub1 -and @($Subscription) -notcontains $script:Sub2 }
+        }
+
+        It 'shows an Azure error and stays usable' {
+            Mock -CommandName Search-AzGraph -ModuleName SnapshotVM -MockWith { throw 'Throttled by Resource Graph' }
+            $state = Invoke-Gui {
+                Connect-GuiSession
+                $script:Gui.Ui.TxtSearch.Text = 'app'
+                Invoke-GuiSafe { Invoke-GuiSearch }
+                [pscustomobject]@{ Busy = $script:Gui.Busy; SearchEnabled = $script:Gui.Ui.BtnSearch.IsEnabled; Log = $script:Gui.Ui.TxtLog.Text }
+            }
+            $state.Busy | Should -BeFalse
+            $state.SearchEnabled | Should -BeTrue
+            $state.Log | Should -BeLike '*Throttled by Resource Graph*'
+            Should -Invoke Show-GuiMessage -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Icon -eq 'Error' -and $Text -like '*Throttled*' }
+        }
+    }
+
+    Context 'selection and tags' {
+        It 'lists the disks with the planned names and blocks Create while a required tag is empty' {
+            $state = Invoke-Gui -Rules @(@{ Name = 'Ticket'; Source = 'Prompt' }) {
+                Connect-GuiSession
+                $script:Gui.Ui.TxtSearch.Text = 'app'
+                Invoke-GuiSearch
+                Select-GuiVm -Row $script:Gui.Ui.GridVms.Items[0]
+                $before = [pscustomobject]@{
+                    Disks = @($script:Gui.Ui.ListDisks.Items); Create = $script:Gui.Ui.BtnCreate.IsEnabled; Hint = $script:Gui.Ui.TxtHint.Text
+                    Color = $script:Gui.Boxes['Ticket'].Background.ToString()
+                }
+                $script:Gui.Boxes['Ticket'].Text = 'CHG-1'
+                [pscustomobject]@{ Before = $before; Create = $script:Gui.Ui.BtnCreate.IsEnabled; Hint = $script:Gui.Ui.TxtHint.Text; Prompt = $script:Gui.Prompt['Ticket'] }
+            }
+            $state.Before.Disks.Count | Should -Be 4
+            ($state.Before.Disks -join "`n") | Should -BeLike '*Snapshot-vm-app-prod-01-osdisk-*'
+            ($state.Before.Disks -join "`n") | Should -BeLike '*legacy-vhd*'
+            $state.Before.Create | Should -BeFalse
+            $state.Before.Hint | Should -BeLike '*Ticket*'
+            $state.Before.Color | Should -Not -BeExactly '#FFFFFFFF'
+            $state.Create | Should -BeTrue
+            $state.Hint | Should -BeExactly ''
+            $state.Prompt | Should -BeExactly 'CHG-1'
+        }
+
+        It 'blocks Create for a VM without any disk to snapshot' {
+            Mock -CommandName Get-AzVM -ModuleName SnapshotVM -MockWith {
+                [pscustomobject]@{ StorageProfile = [pscustomobject]@{
+                        OsDisk    = [pscustomobject]@{ Name = 'eph'; DiffDiskSettings = [pscustomobject]@{ Option = 'Local' }; ManagedDisk = $null }
+                        DataDisks = @()
+                    }
+                }
+            }
+            $state = Invoke-Gui {
+                Connect-GuiSession
+                $script:Gui.Ui.TxtSearch.Text = 'app'
+                Invoke-GuiSearch
+                Select-GuiVm -Row $script:Gui.Ui.GridVms.Items[0]
+                [pscustomobject]@{ Create = $script:Gui.Ui.BtnCreate.IsEnabled; Hint = $script:Gui.Ui.TxtHint.Text }
+            }
+            $state.Create | Should -BeFalse
+            $state.Hint | Should -Not -BeNullOrEmpty
+        }
+    }
+
+    Context 'creation' {
+        It 'creates nothing when the user answers no' {
+            Mock -CommandName Show-GuiMessage -ModuleName SnapshotVM -MockWith { $false }
+            $null = Invoke-Gui {
+                Connect-GuiSession
+                $script:Gui.Ui.TxtSearch.Text = 'app'
+                Invoke-GuiSearch
+                Select-GuiVm -Row $script:Gui.Ui.GridVms.Items[0]
+                Start-GuiSnapshot
+            }
+            Should -Invoke Show-GuiMessage -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $YesNo }
+            Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 0
+        }
+
+        It 'launches one job per disk, locks the search meanwhile, then shows the results and writes the report' {
+            $state = Invoke-Gui {
+                Connect-GuiSession
+                $script:Gui.Ui.TxtSearch.Text = 'app'
+                Invoke-GuiSearch
+                Select-GuiVm -Row $script:Gui.Ui.GridVms.Items[0]
+                Start-GuiSnapshot
+                $during = [pscustomobject]@{ Grid = $script:Gui.Ui.GridVms.IsEnabled; Search = $script:Gui.Ui.BtnSearch.IsEnabled; Account = $script:Gui.Ui.BtnAccount.IsEnabled; Create = $script:Gui.Ui.BtnCreate.IsEnabled }
+                Complete-GuiSnapshot
+                [pscustomobject]@{
+                    During = $during; Results = @($script:Gui.Ui.GridResults.Items | ForEach-Object { $_.Status })
+                    Busy = $script:Gui.Busy; Search = $script:Gui.Ui.BtnSearch.IsEnabled; Launched = @($script:Gui.Launched).Count
+                }
+            }
+            Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { $AsJob }
+            $state.During.Grid | Should -BeFalse
+            $state.During.Search | Should -BeFalse
+            $state.During.Account | Should -BeFalse
+            $state.During.Create | Should -BeFalse
+            ($state.Results | Sort-Object) | Should -Be @('OK', 'OK', 'OK', 'Skipped')
+            $state.Busy | Should -BeFalse
+            $state.Search | Should -BeTrue
+            $state.Launched | Should -Be 0
+            @(Get-ChildItem -Path $documents -Recurse -Filter '*.csv' -File).Count | Should -Be 1
+            Should -Invoke Show-GuiMessage -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Icon -eq 'Information' -and $Text -like '*3*' }
+        }
+
+        It 'asks before closing while snapshots are being created, No keeping the window' {
+            Mock -CommandName Show-GuiMessage -ModuleName SnapshotVM -MockWith { $false }
+            $state = Invoke-Gui {
+                $idle = Test-GuiCanClose
+                $script:Gui.Launched = @([pscustomobject]@{ Job = [pscustomobject]@{ State = 'Running' } })
+                $busy = Test-GuiCanClose
+                $script:Gui.Launched = @()
+                [pscustomobject]@{ Idle = $idle; Busy = $busy }
+            }
+            $state.Idle | Should -BeTrue
+            $state.Busy | Should -BeFalse
+            Should -Invoke Show-GuiMessage -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $YesNo }
+        }
+
+        It 'restores the original Az context when the window closes' {
+            # Invoke-Gui closes the window at the end: the Closed event restores the context
+            $null = Invoke-Gui {
+                Connect-GuiSession
+            }
+            Should -Invoke Set-AzContext -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Context.Name -eq 'original' }
+        }
+    }
+
+    Context 'tenant dialog' {
+        It 'labels every tenant and marks the current one' {
+            $labels = InModuleScope SnapshotVM {
+                Set-SnapshotLanguage -Language 'en'
+                $tenants = @(
+                    [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000009'; Name = 'Lab tenant'; DefaultDomain = 'lab.example.invalid' }
+                    [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000008'; Name = 'Other'; DefaultDomain = 'other.example.invalid' }
+                )
+                Get-GuiTenantItem -Tenants $tenants -CurrentTenantId '00000000-0000-0000-0000-000000000009'
+            }
+            $labels | Should -Be @('Lab tenant (lab.example.invalid) (current)', 'Other (other.example.invalid)')
+        }
+    }
+}
+
+Describe 'Show-SnapshotVM checks' {
+    It 'stops with a clear message, without any window, where WPF cannot run' {
+        Mock -CommandName Get-GuiUnsupportedReason -ModuleName SnapshotVM -MockWith { 'GuiWindowsOnly' }
+        Mock -CommandName New-SnapshotWindow -ModuleName SnapshotVM -MockWith { throw 'must not be called' }
+        Mock -CommandName Get-UICulture -ModuleName SnapshotVM -MockWith { [cultureinfo]'en-US' }
+        { Show-SnapshotVM } | Should -Throw -ExpectedMessage '*Windows*Invoke-SnapshotVM*'
+        Should -Invoke New-SnapshotWindow -ModuleName SnapshotVM -Times 0
+    }
+
+    It 'uses only controls that exist in the XAML' {
+        $root = Join-Path -Path (Get-RepoRoot) -ChildPath 'src\SnapshotVM'
+        $xaml = [IO.File]::ReadAllText((Join-Path -Path $root -ChildPath 'Gui\MainWindow.xaml'))
+        $code = (Get-ChildItem -Path (Join-Path -Path $root -ChildPath 'Private\Gui') -Filter '*.ps1' -File | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
+        $used = @([regex]::Matches($code, '(?:\.Ui\.|\$ui\.)(\w+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        $used.Count | Should -BeGreaterThan 10
+        foreach ($name in $used) { $xaml | Should -Match ('x:Name="{0}"' -f $name) -Because "the code uses Ui.$name" }
+    }
+}

@@ -27,9 +27,10 @@ Describe 'Repository conventions' {
         ($text.Contains([string][char]0x2014) -or $text.Contains([string][char]0x2013)) | Should -BeFalse
     }
 
-    It 'Private functions never call Read-Host' {
-        $private = Join-Path -Path (Get-RepoRoot) -ChildPath 'src\SnapshotVM\Private'
-        @(Get-ChildItem -LiteralPath $private -Filter '*.ps1' -File | Select-String -Pattern '\bRead-Host\b') | Should -BeNullOrEmpty
+    It 'Private functions and the window never call Read-Host' {
+        $module = Join-Path -Path (Get-RepoRoot) -ChildPath 'src\SnapshotVM'
+        $files = @(Get-ChildItem -LiteralPath (Join-Path -Path $module -ChildPath 'Private') -Filter '*.ps1' -File -Recurse) + @(Get-Item -LiteralPath (Join-Path -Path $module -ChildPath 'Public\Show-SnapshotVM.ps1'))
+        @($files | Select-String -Pattern '\bRead-Host\b') | Should -BeNullOrEmpty
     }
 
     It 'the module manifest is valid' {

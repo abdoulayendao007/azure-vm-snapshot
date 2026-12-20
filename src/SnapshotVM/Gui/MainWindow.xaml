@@ -102,7 +102,13 @@
           <TextBlock x:Name="TxtVmTitle" Text="{{GuiNoVm}}" FontSize="15" FontWeight="Bold" TextWrapping="Wrap" Margin="0,0,0,4"/>
           <TextBlock x:Name="TxtVmInfo" Foreground="#444444" TextWrapping="Wrap" Margin="0,0,0,8"/>
           <TextBlock Text="{{GuiDisks}}" Style="{StaticResource Title}"/>
-          <ListBox x:Name="ListDisks" FontFamily="Consolas" FontSize="12" MaxHeight="130" BorderThickness="0"/>
+          <ListBox x:Name="ListDisks" FontFamily="Consolas" FontSize="12" MaxHeight="150" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding}" TextWrapping="Wrap"/>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
         </StackPanel>
         <StackPanel Grid.Column="2" x:Name="PanelTags" IsEnabled="False">
           <TextBlock Text="{{GuiTags}}" Style="{StaticResource Title}"/>
