@@ -84,10 +84,14 @@
         $chooseTenant = $null
         if ($interactive) {
             $chooseTenant = {
-                param([string]$Message, [object[]]$Tenants)
+                param([string]$Message, [object[]]$Tenants, [string]$CurrentTenantId)
                 & $writeLine $Message 'Yellow'
                 if ($Tenants.Count -gt 0) { Write-Host (Get-SnapshotMessage 'TenantListHeader') }
-                for ($i = 0; $i -lt $Tenants.Count; $i++) { Write-Host ('  {0}. {1}' -f ($i + 1), (Get-TenantLabel -Tenant $Tenants[$i])) }
+                for ($i = 0; $i -lt $Tenants.Count; $i++) {
+                    $label = Get-TenantLabel -Tenant $Tenants[$i]
+                    if ($CurrentTenantId -and [string]$Tenants[$i].Id -eq $CurrentTenantId) { $label = '{0} {1}' -f $label, (Get-SnapshotMessage 'TenantCurrent') }
+                    Write-Host ('  {0}. {1}' -f ($i + 1), $label)
+                }
                 Write-Host ('  A. {0}' -f (Get-SnapshotMessage 'TenantOtherAccount'))
                 while ($true) {
                     $answer = ([string](Read-Host -Prompt (Get-SnapshotMessage 'PromptTenant'))).Trim()

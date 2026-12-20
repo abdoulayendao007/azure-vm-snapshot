@@ -594,4 +594,18 @@ Describe 'Invoke-SnapshotVM' {
         $null = Invoke-SnapshotVM -VmName 'vm-app-prod-01' -WhatIf
         Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { "$Object" -like '*Simulation finished: 3 snapshot(s) would be created. None was created (-WhatIf).*' }
     }
+
+    It 'offers the current tenant, marked, when -TenantId is not one of the account, and goes on with it' {
+        Mock -CommandName Write-Warning -ModuleName SnapshotVM -MockWith { }
+        Mock -CommandName Connect-AzAccount -ModuleName SnapshotVM -MockWith { }
+        $script:Answers = New-Object -TypeName System.Collections.Queue
+        # Tenant 1 (the current one), Enter for all subscriptions, Enter to quit
+        foreach ($answer in '1', '', '') { $script:Answers.Enqueue($answer) }
+        Mock -CommandName Read-Host -ModuleName SnapshotVM -MockWith { $script:Answers.Dequeue() }
+        $null = Invoke-SnapshotVM -TenantId '11111111-2222-3333-4444-555555555555' -NoReport
+        $script:Answers.Count | Should -Be 0
+        Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -ParameterFilter { "$Object" -like '  1. Lab tenant (lab.example.invalid) (current)' }
+        Should -Invoke Write-Host -ModuleName SnapshotVM -Times 1 -ParameterFilter { "$Object" -like 'Connected as user@example.invalid (tenant Lab tenant*' }
+        Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 0
+    }
 }

@@ -20,7 +20,8 @@
     .PARAMETER UseDeviceCode
         Signs in with a device code instead of the browser. Never the default: see Connect-AzSession.
     .PARAMETER ChooseTenant
-        Asks the user which tenant to use. No console read here: the console and the window each give their own.
+        Asks the user which tenant to use. Receives the message, the tenants to offer and the ID of the current tenant
+        when it is among them. No console read here: the console and the window each give their own.
     .PARAMETER Notify
         Shows a message to the user before a sign-in, for example how to stop it.
     .OUTPUTS
@@ -69,7 +70,6 @@
         }
         else {
             $message = Get-SnapshotMessage 'TenantNotFound' $TenantId ([string]$context.Account.Id)
-            $others = @($tenants | Where-Object { [string]$_.Id -and [string]$_.Id -ne [string]$context.Tenant.Id })
             if (-not $Interactive -or -not $ChooseTenant) {
                 $hint = Get-SnapshotMessage 'TenantReconnectHint' $TenantId
                 if ($tenants.Count -gt 0) {
@@ -78,10 +78,11 @@
                 }
                 throw ('{0} {1}' -f $message, $hint)
             }
-            $choice = & $ChooseTenant $message $others
+            # All the tenants of the account, the current one included: it may be the only one, and choosing it goes on with it
+            $choice = & $ChooseTenant $message $tenants ([string]$context.Tenant.Id)
             if (-not $choice) { return }
             if ([string]$choice -eq 'Account') { $context = Connect-AzSession @signIn }
-            else { $context = Switch-AzTenant -TenantId ([string]$choice) -Interactive -SignIn $signIn }
+            elseif ([string]$choice -ne [string]$context.Tenant.Id) { $context = Switch-AzTenant -TenantId ([string]$choice) -Interactive -SignIn $signIn }
         }
     }
 

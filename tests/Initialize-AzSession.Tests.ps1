@@ -257,19 +257,38 @@ Describe 'Initialize-AzSession' {
             $global:SnapshotTestNotes[1] | Should -BeExactly 'connect'
         }
 
-        It 'explains that the tenant is not one of the account and offers the others, in interactive mode, without opening the browser' {
+        It 'explains that the tenant is not one of the account and offers all its tenants, the current one included, without opening the browser' {
             $choice = InModuleScope SnapshotVM {
                 $null = Initialize-AzSession -Interactive -TenantId '99999999-2222-3333-4444-555555555555' -ChooseTenant {
-                    param($Message, $Tenants)
+                    param($Message, $Tenants, $CurrentTenantId)
                     $global:SnapshotTestOffered = @($Tenants | ForEach-Object { $_.Id })
+                    $global:SnapshotTestCurrent = $CurrentTenantId
                     $global:SnapshotTestMessage = $Message
                     $null
                 }
             }
             $global:SnapshotTestMessage | Should -BeLike '*99999999-2222-3333-4444-555555555555*not among*user@example.invalid*'
-            $global:SnapshotTestOffered | Should -Be @('11111111-2222-3333-4444-555555555555')
+            $global:SnapshotTestOffered | Should -Be @('00000000-0000-0000-0000-000000000009', '11111111-2222-3333-4444-555555555555')
+            $global:SnapshotTestCurrent | Should -BeExactly '00000000-0000-0000-0000-000000000009'
             Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 0
-            Remove-Variable -Name SnapshotTestOffered, SnapshotTestMessage -Scope Global -ErrorAction SilentlyContinue
+            Remove-Variable -Name SnapshotTestOffered, SnapshotTestMessage, SnapshotTestCurrent -Scope Global -ErrorAction SilentlyContinue
+        }
+
+        It 'stays on the current tenant, without any sign-in, when the user chooses it' {
+            Mock -CommandName Get-AzTenant -ModuleName SnapshotVM -MockWith { [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000009'; TenantId = '00000000-0000-0000-0000-000000000009'; Name = 'Home tenant'; DefaultDomain = 'home.example.invalid'; Domains = @('home.example.invalid') } }
+            Mock -CommandName Get-AzSubscription -ModuleName SnapshotVM -MockWith { [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000001'; Name = 'sub-demo'; State = 'Enabled' } }
+            $session = InModuleScope SnapshotVM {
+                Initialize-AzSession -Interactive -TenantId '99999999-2222-3333-4444-555555555555' -ChooseTenant {
+                    param($Message, $Tenants, $CurrentTenantId)
+                    $global:SnapshotTestOffered = @($Tenants | ForEach-Object { $_.Id })
+                    @($Tenants)[0].Id
+                }
+            }
+            $global:SnapshotTestOffered | Should -Be @('00000000-0000-0000-0000-000000000009')
+            $session.TenantId | Should -BeExactly '00000000-0000-0000-0000-000000000009'
+            Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 0
+            Should -Invoke Set-AzContext -ModuleName SnapshotVM -Times 0
+            Remove-Variable -Name SnapshotTestOffered -Scope Global -ErrorAction SilentlyContinue
         }
 
         It 'lists the tenants of the account in non-interactive mode' {
