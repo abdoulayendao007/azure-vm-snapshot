@@ -72,8 +72,11 @@ Describe 'Test-NoForbiddenTerms' {
     }
 
     It 'matches accented terms in UTF-8 files' {
-        $root = New-TestRepo -Words "réseau-privé`r`n"
-        New-Utf8BomFile -Path (Join-Path $root 'c.md') -Content "ligne`r`nle RÉSEAU-PRIVÉ ici`r`n"
+        # An accented term in the words file, found in upper case in the text; written with character codes so that this file stays ASCII
+        $term = 'na' + [char]0xEF + 've-caf' + [char]0xE9
+        $upper = 'NA' + [char]0xCF + 'VE-CAF' + [char]0xC9
+        $root = New-TestRepo -Words "$term`r`n"
+        New-Utf8BomFile -Path (Join-Path $root 'c.md') -Content "line`r`nthe $upper here`r`n"
         Invoke-TestGit $root add -A
         $result = Invoke-Checker $root
         $result.ExitCode | Should -Be 1

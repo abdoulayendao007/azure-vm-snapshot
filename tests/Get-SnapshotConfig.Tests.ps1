@@ -133,8 +133,10 @@ Describe 'Get-SnapshotConfig' {
     }
 
     It 'keeps accented values from a UTF-8 BOM file' {
-        $config = Get-TestConfig "@{ Tags = @{ Rules = @( @{ Name = 'Team'; Source = 'Prompt'; Default = 'Équipe réseau' } ) } }"
-        $config.Tags.Rules[0].Default | Should -BeExactly 'Équipe réseau'
+        # French text with accents, written with character codes so that this file stays ASCII
+        $accented = [string][char]0xC9 + 'quipe r' + [char]0xE9 + 'seau'
+        $config = Get-TestConfig "@{ Tags = @{ Rules = @( @{ Name = 'Team'; Source = 'Prompt'; Default = '$accented' } ) } }"
+        $config.Tags.Rules[0].Default | Should -BeExactly $accented
     }
 
     It 'accepts the English example, with English tags and the Windows language' {

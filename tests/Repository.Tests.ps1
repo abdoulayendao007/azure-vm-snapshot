@@ -5,6 +5,9 @@
     $powerShellFiles = @($repoFiles | Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1', '.xaml') } | ForEach-Object { @{ Name = $_.Name; FullName = $_.FullName } })
     $crlfFiles = @($repoFiles | Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1', '.xaml', '.cmd') } | ForEach-Object { @{ Name = $_.Name; FullName = $_.FullName } })
     $textFiles = @($repoFiles | Where-Object { $_.Extension -notin $binary } | ForEach-Object { @{ Name = $_.Name; FullName = $_.FullName } })
+    # Everything published is in English: only the French translation, the French example and the French README hold accents
+    $frenchFiles = @('strings.fr.psd1', 'settings.example.fr.psd1', 'README.fr.md')
+    $asciiFiles = @($textFiles | Where-Object { (Split-Path -Path $_.FullName -Leaf) -notin $frenchFiles })
 }
 
 BeforeAll {
@@ -25,6 +28,12 @@ Describe 'Repository conventions' {
     It '<Name> contains no em dash or en dash' -ForEach $textFiles {
         $text = [IO.File]::ReadAllText($FullName, [Text.Encoding]::UTF8)
         ($text.Contains([string][char]0x2014) -or $text.Contains([string][char]0x2013)) | Should -BeFalse
+    }
+
+    It '<Name> is pure ASCII, as it is not one of the French files' -ForEach $asciiFiles {
+        $text = [IO.File]::ReadAllText($FullName, [Text.Encoding]::UTF8).TrimStart([char]0xFEFF)
+        $found = @([regex]::Matches($text, '[^\x00-\x7F]') | ForEach-Object { $_.Value } | Select-Object -Unique)
+        ($found -join ' ') | Should -BeNullOrEmpty
     }
 
     It 'Private functions and the window never call Read-Host' {

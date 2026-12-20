@@ -89,10 +89,12 @@ Describe 'Export-SnapshotReport' {
     }
 
     It 'keeps accents and starts with a BOM, so that Excel reads them' {
-        $file = Export-TestReport -Message 'Accès refusé'
+        # French text with accents, written with character codes so that this file stays ASCII
+        $accented = 'Acc' + [char]0xE8 + 's refus' + [char]0xE9
+        $file = Export-TestReport -Message $accented
         $bytes = [IO.File]::ReadAllBytes($file)
         @($bytes[0..2]) | Should -Be @(0xEF, 0xBB, 0xBF)
-        (Import-Csv -Path $file -Encoding UTF8)[0].Message | Should -BeExactly 'Accès refusé'
+        (Import-Csv -Path $file -Encoding UTF8)[0].Message | Should -BeExactly $accented
     }
 
     It 'writes the subscription, the snapshot group, the time and the ID of each snapshot' {
