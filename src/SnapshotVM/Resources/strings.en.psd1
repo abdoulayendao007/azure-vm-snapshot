@@ -158,6 +158,7 @@
     GuiSignInCancelled      = "Sign-in cancelled. Use Sign in to try again."
     GuiSignInFirst          = "Sign in first."
     GuiTypeName             = "Type a part of the VM name."
+    GuiSearchRule           = "At least 2 characters: letters, digits, . _ -"
     GuiNoSubscription       = "Tick at least one subscription."
     GuiSearching            = "Searching..."
     GuiVmCount              = "{0} VM(s) found."

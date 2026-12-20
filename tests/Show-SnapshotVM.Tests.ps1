@@ -359,6 +359,7 @@ Describe 'Show-SnapshotVM' {
                     }.GetNewClosure(), [Windows.Threading.DispatcherPriority]::Input)
             }
             $state = Invoke-Gui {
+                $script:Gui.Ui.TxtSearch.Text = 'app'
                 Connect-GuiSession -Reconnect
                 Update-GuiView
                 $names = 'BtnAccount', 'BtnSearch', 'TxtSearch', 'GridVms', 'ListSubscriptions'
@@ -379,6 +380,7 @@ Describe 'Show-SnapshotVM' {
             if ($Outcome -eq 'throw') { Mock -CommandName Connect-AzAccount -ModuleName SnapshotVM -MockWith { throw 'AADSTS50058: sign-in failed.' } }
             if ($Outcome -eq 'cancel') { Mock -CommandName Initialize-AzSession -ModuleName SnapshotVM -MockWith { $null } }
             $state = Invoke-Gui {
+                $script:Gui.Ui.TxtSearch.Text = 'app'
                 Connect-GuiSession -Reconnect
                 $names = 'BtnAccount', 'BtnSearch', 'TxtSearch', 'GridVms', 'ListSubscriptions'
                 [pscustomobject]@{ Busy = $script:Gui.Busy; Disabled = @($names | Where-Object { -not $script:Gui.Ui[$_].IsEnabled }) }
@@ -390,7 +392,7 @@ Describe 'Show-SnapshotVM' {
         It 'shows and confirms the final names, with the time when the name of the day is taken' {
             $global:SnapshotVMTestCreated = New-Object -TypeName 'System.Collections.Generic.List[string]'
             Mock -CommandName New-AzSnapshot -ModuleName SnapshotVM -MockWith { $global:SnapshotVMTestCreated.Add($SnapshotName); [pscustomobject]@{ Id = 1; Name = $SnapshotName; State = 'Completed' } }
-            Mock -CommandName Get-AzSnapshot -ModuleName SnapshotVM -MockWith { if ($global:SnapshotVMTestCreated -contains $SnapshotName) { [pscustomobject]@{ Name = $SnapshotName } } }
+            Mock -CommandName Get-AzSnapshot -ModuleName SnapshotVM -MockWith { foreach ($name in $global:SnapshotVMTestCreated) { [pscustomobject]@{ Name = $name } } }
             Mock -CommandName Show-GuiMessage -ModuleName SnapshotVM -MockWith { $global:SnapshotVMTestQuestions += , $Text; $true }
             $global:SnapshotVMTestQuestions = @()
             try {
@@ -497,9 +499,94 @@ Describe 'Show-SnapshotVM' {
             $size.Resize | Should -Be 'CanResize'
         }
     }
+    Context 'search rule and release' {
+        It 'greys Search with a discreet hint for a text that breaks the rule, without any error box or error line' {
+            $state = Invoke-Gui {
+                Connect-GuiSession
+                $ui = $script:Gui.Ui
+                $ui.TxtSearch.Text = 'f'
+                $short = [pscustomobject]@{ Enabled = $ui.BtnSearch.IsEnabled; Hint = $ui.TxtResultCount.Text }
+                $null = Invoke-GuiSearchKey -Key ([Windows.Input.Key]::Enter)
+                Invoke-GuiSafe { Invoke-GuiSearch }
+                $ui.TxtSearch.Text = 'f*'
+                $bad = $ui.BtnSearch.IsEnabled
+                $ui.TxtSearch.Text = 'fv'
+                [pscustomobject]@{ Short = $short; Bad = $bad; Valid = $ui.BtnSearch.IsEnabled; ValidHint = $ui.TxtResultCount.Text; Log = $ui.TxtLog.Text }
+            }
+            $state.Short.Enabled | Should -BeFalse
+            $state.Short.Hint | Should -Not -BeNullOrEmpty
+            $state.Bad | Should -BeFalse
+            $state.Valid | Should -BeTrue
+            $state.ValidHint | Should -BeNullOrEmpty
+            $state.Log | Should -Not -BeLike '*error*'
+            Should -Invoke Search-AzGraph -ModuleName SnapshotVM -Times 0
+            Should -Invoke Show-GuiMessage -ModuleName SnapshotVM -Times 0
+        }
+
+        It 'clears the result of the previous search as soon as the text changes' {
+            $state = Invoke-Gui {
+                Connect-GuiSession
+                $ui = $script:Gui.Ui
+                $ui.TxtSearch.Text = 'app'
+                Invoke-GuiSearch
+                $before = $ui.TxtResultCount.Text
+                $ui.TxtSearch.Text = 'apps'
+                [pscustomobject]@{ Before = $before; After = $ui.TxtResultCount.Text }
+            }
+            $state.Before | Should -BeLike '1 VM*'
+            $state.After | Should -BeNullOrEmpty
+        }
+
+        It 'always gives the window back when loading a VM fails, even if the readiness check fails too' {
+            Mock -CommandName Test-SnapshotReady -ModuleName SnapshotVM -MockWith { throw 'readiness failed' }
+            $state = Invoke-Gui {
+                Connect-GuiSession
+                $script:Gui.Ui.TxtSearch.Text = 'app'
+                Invoke-GuiSearch
+                Invoke-GuiSafe { Select-GuiVm -Row $script:Gui.Ui.GridVms.Items[0] }
+                $names = 'BtnAccount', 'BtnSearch', 'TxtSearch', 'GridVms', 'ListSubscriptions'
+                [pscustomobject]@{ Busy = $script:Gui.Busy; Disabled = @($names | Where-Object { -not $script:Gui.Ui[$_].IsEnabled }) }
+            }
+            $state.Busy | Should -BeFalse
+            $state.Disabled | Should -BeNullOrEmpty
+            Should -Invoke Show-GuiMessage -ModuleName SnapshotVM -ParameterFilter { $Icon -eq 'Error' -and $Text -like '*readiness failed*' }
+        }
+
+        It 'makes the window the owner of every message box as soon as it has a handle' {
+            $state = Invoke-Gui {
+                $before = Get-GuiMessageOwner
+                $null = (New-Object -TypeName Windows.Interop.WindowInteropHelper -ArgumentList $script:Gui.Window).EnsureHandle()
+                [pscustomobject]@{ Before = $before; Owned = [object]::ReferenceEquals((Get-GuiMessageOwner), $script:Gui.Window) }
+            }
+            $state.Before | Should -BeNullOrEmpty
+            $state.Owned | Should -BeTrue
+        }
+
+        It 'writes a Verbose message at each step of loading a VM and creating its snapshots' {
+            $verbose = Invoke-Gui {
+                $script:GuiVerbose = 'Continue'
+                try {
+                    & {
+                        Connect-GuiSession
+                        $script:Gui.Ui.TxtSearch.Text = 'app'
+                        Invoke-GuiSearch
+                        Select-GuiVm -Row $script:Gui.Ui.GridVms.Items[0]
+                        Start-GuiSnapshot
+                        Complete-GuiSnapshot
+                    } 4>&1 | Where-Object { $_ -is [System.Management.Automation.VerboseRecord] } | ForEach-Object { $_.Message }
+                }
+                finally { $script:GuiVerbose = $null }
+            }
+            $text = $verbose -join "`n"
+            foreach ($step in 'GUI: loading VM', 'GUI: plan ready', 'GUI: window given back', 'GUI: confirmation', 'GUI: jobs launched', 'GUI: jobs collected') {
+                $text | Should -BeLike "*$step*"
+            }
+        }
+    }
 }
 
 Describe 'Show-SnapshotVM checks' {
+
 
 
     It 'stops with a clear message, without any window, where WPF cannot run' {

@@ -25,7 +25,7 @@
     $script:Gui = [pscustomobject]@{
         Window = $window; Ui = $ui; Config = $Config; TenantId = $TenantId; Session = $null
         Row = $null; Plan = $null; Fields = @(); Boxes = @{}; Prompt = @{}; Removed = @(); Date = Get-Date
-        Cleared = @(); Launched = @(); Results = @(); Timer = $null; Busy = $false
+        Cleared = @(); Launched = @(); Results = @(); Timer = $null; Busy = $false; Depth = 0
     }
 
     $ui.BtnSignIn.Add_Click({ Invoke-GuiSafe { Connect-GuiSession } })
@@ -33,6 +33,8 @@
     $ui.BtnSearch.Add_Click({ Invoke-GuiSafe { Invoke-GuiSearch } })
     # Enter searches only from the search box: in a tag field it must not reload the list and lose the VM
     $ui.TxtSearch.Add_KeyDown({ param($sender, $eventArgs) if (Invoke-GuiSearchKey -Key $eventArgs.Key) { $eventArgs.Handled = $true } })
+    $ui.TxtSearch.Add_TextChanged({ Update-GuiSearchState })
+    $ui.BtnSearch.IsEnabled = $false
     $ui.GridVms.Add_SelectionChanged({
             $row = $script:Gui.Ui.GridVms.SelectedItem
             if ($row -and -not $script:Gui.Busy) { Invoke-GuiSafe { Select-GuiVm -Row $script:Gui.Ui.GridVms.SelectedItem } }
@@ -62,39 +64,81 @@ function Set-GuiBusy {
     param([bool]$On, [string]$Text)
 
     $ui = $script:Gui.Ui
-    $controls = 'BtnSignIn', 'BtnAccount', 'BtnSearch', 'TxtSearch', 'GridVms', 'ListSubscriptions'
+    $controls = 'BtnSignIn', 'BtnAccount', 'TxtSearch', 'GridVms', 'ListSubscriptions'
     if (-not $On) {
         # Clicks made while an Azure call blocked the window are still queued: they reach the controls
         # while they are still disabled, and do nothing (one of them started a second sign-in that froze the window)
         $script:Gui.Busy = $true
-        foreach ($name in $controls) { $ui[$name].IsEnabled = $false }
-        $ui.BtnCreate.IsEnabled = $false
-        $ui.PanelTags.IsEnabled = $false
-        Update-GuiView
+        try {
+            foreach ($name in $controls + 'BtnSearch', 'BtnCreate', 'PanelTags') { $ui[$name].IsEnabled = $false }
+            Update-GuiView
+        }
+        catch { Write-GuiVerbose ('queued input not drained: {0}' -f $_.Exception.Message) }
     }
     $script:Gui.Busy = $On
-    $ui.TxtStatus.Text = $(if ($Text) { $Text } else { Get-SnapshotMessage 'GuiReady' })
-    $script:Gui.Window.Cursor = $(if ($On) { [Windows.Input.Cursors]::Wait } else { $null })
-    foreach ($name in $controls) { $ui[$name].IsEnabled = -not $On }
-    $ui.PanelTags.IsEnabled = (-not $On) -and ($null -ne $script:Gui.Plan)
-    Update-GuiReadiness
+    try {
+        $ui.TxtStatus.Text = $(if ($Text) { $Text } else { Get-SnapshotMessage 'GuiReady' })
+        $script:Gui.Window.Cursor = $(if ($On) { [Windows.Input.Cursors]::Wait } else { $null })
+    }
+    finally {
+        # Whatever fails above, the controls follow the busy state: the window is never left greyed
+        foreach ($name in $controls) { $ui[$name].IsEnabled = -not $On }
+        $ui.BtnSearch.IsEnabled = (-not $On) -and (Test-VmSearchText -Text ([string]$ui.TxtSearch.Text).Trim())
+        $ui.PanelTags.IsEnabled = (-not $On) -and ($null -ne $script:Gui.Plan)
+    }
+    try { Update-GuiReadiness }
+    catch {
+        # A failed readiness check keeps Create disabled; the action that failed shows its own error
+        $ui.BtnCreate.IsEnabled = $false
+        Write-GuiVerbose ('readiness check failed: {0}' -f $_.Exception.Message)
+    }
+    if ($On) { Write-GuiVerbose ('busy: {0}' -f $ui.TxtStatus.Text) } else { Write-GuiVerbose 'window given back' }
     # Draws the window before the blocking call; once given back, nothing queued is processed here any more
     if ($On) { Update-GuiView }
+}
+
+function Write-GuiVerbose {
+    # Steps of the window, shown with Show-SnapshotVM -Verbose: the last one tells where a problem happened
+    param([string]$Message)
+    if ($script:GuiVerbose -eq 'Continue') { Write-Verbose -Message ('GUI: {0}' -f $Message) -Verbose }
+    else { Write-Verbose -Message ('GUI: {0}' -f $Message) }
 }
 
 function Invoke-GuiSafe {
     <#
     .SYNOPSIS
-        Runs an action of the window: an error is logged and shown, and the window stays usable.
+        Runs an action of the window: an error is logged and shown, and the window is always given back.
     #>
     param([Parameter(Mandatory = $true)][scriptblock]$Action)
+    $script:Gui.Depth++
     try { & $Action }
     catch {
         $message = $_.Exception.Message
-        Write-GuiLog ('{0} {1}' -f (Get-SnapshotMessage 'GuiError'), $message)
-        Set-GuiBusy -On $false
+        Write-GuiVerbose ('error: {0}' -f $message)
+        try {
+            Write-GuiLog ('{0} {1}' -f (Get-SnapshotMessage 'GuiError'), $message)
+            Set-GuiBusy -On $false
+        }
+        catch { Write-GuiVerbose ('error while giving the window back: {0}' -f $_.Exception.Message) }
         $null = Show-GuiMessage -Text ('{0}{1}{1}{2}' -f (Get-SnapshotMessage 'GuiError'), [Environment]::NewLine, $message) -Icon 'Error'
     }
+    finally {
+        $script:Gui.Depth--
+        # The outermost action gives the window back in every case, unless snapshots are running (their timer does)
+        if ($script:Gui.Depth -le 0 -and $script:Gui.Busy -and -not $script:Gui.Timer) {
+            try { Set-GuiBusy -On $false } catch { Write-GuiVerbose ('window not given back: {0}' -f $_.Exception.Message) }
+        }
+    }
+}
+
+function Update-GuiSearchState {
+    # Search is enabled only for a text that follows the rule; a discreet hint replaces an error box,
+    # and the result of the previous search goes as soon as the text changes
+    $ui = $script:Gui.Ui
+    $text = ([string]$ui.TxtSearch.Text).Trim()
+    $valid = Test-VmSearchText -Text $text
+    $ui.BtnSearch.IsEnabled = $valid -and -not $script:Gui.Busy
+    $ui.TxtResultCount.Text = $(if ($text -and -not $valid) { Get-SnapshotMessage 'GuiSearchRule' } else { '' })
 }
 
 function Connect-GuiSession {
@@ -162,6 +206,8 @@ function Invoke-GuiSearch {
     if (-not $script:Gui.Session) { $ui.TxtStatus.Text = Get-SnapshotMessage 'GuiSignInFirst'; return }
     $pattern = ([string]$ui.TxtSearch.Text).Trim()
     if (-not $pattern) { $ui.TxtStatus.Text = Get-SnapshotMessage 'GuiTypeName'; return }
+    # A text that breaks the rule is not an error: Search is greyed with a hint, nothing is searched or logged
+    if (-not (Test-VmSearchText -Text $pattern)) { Update-GuiSearchState; return }
     $ids = @($ui.ListSubscriptions.Items | Where-Object { $_.IsChecked } | ForEach-Object { [string]$_.Tag })
     if ($ids.Count -eq 0) { $ui.TxtStatus.Text = Get-SnapshotMessage 'GuiNoSubscription'; return }
 
@@ -216,6 +262,7 @@ function Select-GuiVm {
 
     if (-not $script:Gui.Session) { $script:Gui.Ui.TxtStatus.Text = Get-SnapshotMessage 'GuiSignInFirst'; return }
     $vm = $Row.Source
+    Write-GuiVerbose ('loading VM {0} ({1} / {2})' -f $vm.Name, $vm.SubscriptionName, $vm.ResourceGroup)
     Set-GuiBusy -On $true -Text (Get-SnapshotMessage 'GuiLoadingVm' $vm.Name)
     Clear-GuiVm
     # The real Set-AzContext supports -WhatIf: the window never runs under -WhatIf, but the call stays explicit
@@ -228,10 +275,12 @@ function Select-GuiVm {
     }
     $script:Gui.Row = $Row
     $script:Gui.Date = Get-Date
+    Write-GuiVerbose 'planning the snapshots (disks, free names, tags)'
     $plan = New-GuiPlan
     $script:Gui.Plan = $plan
     $script:Gui.Fields = @(Get-SnapshotTagField -Plan $plan -Config $script:Gui.Config -RemovedTag $script:Gui.Removed)
 
+    Write-GuiVerbose ('plan ready: {0} disk(s), {1} to create' -f @($plan.Items).Count, $plan.ToCreate)
     Show-GuiVm -Row $Row -Plan $plan
     Show-GuiTagRows
     Write-GuiLog (Get-SnapshotMessage 'GuiLoadingVm' $vm.Name)
@@ -399,13 +448,15 @@ function Start-GuiSnapshot {
 
     $names = @($plan.Items | Where-Object { -not $_.Disk.Skip -and -not $_.Error } | ForEach-Object { '  {0}' -f $_.Name })
     $question = @(Get-SnapshotMessage 'GuiConfirmCreate' $plan.ToCreate $plan.Vm.Name) + @('') + $names -join [Environment]::NewLine
-    if (-not (Show-GuiMessage -Text $question -Icon 'Question' -YesNo)) { Write-GuiLog (Get-SnapshotMessage 'Cancelled'); return }
+    Write-GuiVerbose ('confirmation asked for {0} snapshot(s)' -f $plan.ToCreate)
+    if (-not (Show-GuiMessage -Text $question -Icon 'Question' -YesNo)) { Write-GuiVerbose 'confirmation: No'; Write-GuiLog (Get-SnapshotMessage 'Cancelled'); return }
 
     $script:Gui.Ui.GridResults.ItemsSource = $null
     Set-GuiBusy -On $true -Text (Get-SnapshotMessage 'GuiCreating' $plan.ToCreate)
     $start = Start-SnapshotPlan -Plan $plan -Config $script:Gui.Config
     $script:Gui.Results = @($start.Results)
     $script:Gui.Launched = @($start.Launched)
+    Write-GuiVerbose ('jobs launched: {0}, results already known: {1}' -f $script:Gui.Launched.Count, $script:Gui.Results.Count)
 
     $timer = New-Object -TypeName Windows.Threading.DispatcherTimer
     $timer.Interval = [TimeSpan]::FromSeconds(2)
@@ -435,6 +486,7 @@ function Complete-GuiSnapshot {
     finally { $script:Gui.Launched = @() }
 
     $script:Gui.Results = $results.ToArray()
+    Write-GuiVerbose ('jobs collected: {0} result(s)' -f $results.Count)
     $script:Gui.Ui.GridResults.ItemsSource = $script:Gui.Results
     foreach ($result in $script:Gui.Results) {
         $shown = if ($result.SnapshotName) { $result.SnapshotName } else { $result.DiskName }

@@ -43,7 +43,14 @@
 
     # Names planned in this run count as taken: two disks of the same name get two names
     $planned = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
-    $isTaken = { param($Candidate) $planned.Contains($Candidate) -or (Test-SnapshotExists -ResourceGroupName $targetGroup -Name $Candidate) }
+    # The snapshots of the target group are read once, the first time a name is checked
+    $existing = @{ Names = $null }
+    $isTaken = {
+        param($Candidate)
+        if ($planned.Contains($Candidate)) { return $true }
+        if ($null -eq $existing.Names) { $existing.Names = Get-ExistingSnapshotName -ResourceGroupName $targetGroup }
+        $existing.Names.Contains($Candidate)
+    }
     $items = foreach ($disk in $disks) {
         $item = [pscustomobject]@{ Disk = $disk; Name = $null; Error = $null }
         if (-not $disk.Skip) {

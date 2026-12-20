@@ -28,17 +28,21 @@
     return $matching[0]
 }
 
-function Test-SnapshotExists {
-    # $true when a snapshot of this name already exists in the resource group. Only a "not found" answer
-    # means the name is free: any other error (no read permission, throttling, network) is raised, so the
-    # disk is reported Failed with the real cause instead of guessing a name.
-    param([string]$ResourceGroupName, [string]$Name)
+function Get-ExistingSnapshotName {
+    # Names of the snapshots of a resource group, read in one call (no "not found" error per candidate name).
+    # A group that does not exist yet has no snapshot. Any other error (no read permission, throttling,
+    # network) is raised, so the disks are reported Failed with the real cause instead of guessing a name.
+    param([string]$ResourceGroupName)
 
-    try { return [bool](Get-AzSnapshot -ResourceGroupName $ResourceGroupName -SnapshotName $Name -ErrorAction Stop) }
+    $names = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
+    try { $snapshots = @(Get-AzSnapshot -ResourceGroupName $ResourceGroupName -ErrorAction Stop) }
     catch {
-        if (Test-NotFoundError -ErrorRecord $_) { return $false }
+        if (Test-NotFoundError -ErrorRecord $_) { Write-Output -InputObject $names -NoEnumerate; return }
         throw
     }
+    foreach ($snapshot in $snapshots) { if ($snapshot.Name) { $null = $names.Add([string]$snapshot.Name) } }
+    Write-Verbose ('Existing snapshots in {0}: {1}' -f $ResourceGroupName, $names.Count)
+    Write-Output -InputObject $names -NoEnumerate
 }
 
 function Test-NotFoundError {

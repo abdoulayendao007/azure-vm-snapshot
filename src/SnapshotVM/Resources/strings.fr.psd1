@@ -158,6 +158,7 @@
     GuiSignInCancelled      = "Connexion annulée. Utilisez Se connecter pour réessayer."
     GuiSignInFirst          = "Connectez-vous d'abord."
     GuiTypeName             = "Tapez une partie du nom de la VM."
+    GuiSearchRule           = "Au moins 2 caractères : lettres, chiffres, . _ -"
     GuiNoSubscription       = "Cochez au moins un abonnement."
     GuiSearching            = "Recherche..."
     GuiVmCount              = "{0} VM trouvée(s)."

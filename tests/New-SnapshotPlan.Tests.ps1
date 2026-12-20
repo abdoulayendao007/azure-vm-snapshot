@@ -73,6 +73,23 @@ Describe 'New-SnapshotPlan' {
         Should -Invoke Set-AzContext -ModuleName SnapshotVM -Times 0
     }
 
+    It 'lists the snapshots of the group once for every disk, and adds the time to a name taken today' {
+        Mock -CommandName Get-AzSnapshot -ModuleName SnapshotVM -MockWith {
+            [pscustomobject]@{ Name = 'Snapshot-os-2026-03-05' }
+            [pscustomobject]@{ Name = 'Snapshot-data0-2026-03-05' }
+        }
+        $plan = Invoke-TestPlan -Disks @((New-TestDisk -Name 'os' -Role 'OS' -Lun '-'), (New-TestDisk -Name 'data0'), (New-TestDisk -Name 'data1' -Lun 1))
+        @($plan.Items | ForEach-Object { $_.Name }) | Should -Be @('Snapshot-os-2026-03-05-1407', 'Snapshot-data0-2026-03-05-1407', 'Snapshot-data1-2026-03-05')
+        Should -Invoke Get-AzSnapshot -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $ResourceGroupName -eq 'rg-demo' -and -not $SnapshotName }
+    }
+
+    It 'treats a group that does not exist yet as a group without snapshots' {
+        Mock -CommandName Get-AzSnapshot -ModuleName SnapshotVM -MockWith { throw "ResourceGroupNotFound: Resource group 'rg-demo' could not be found." }
+        $plan = Invoke-TestPlan -Disks @((New-TestDisk -Name 'os' -Role 'OS' -Lun '-'))
+        $plan.Items[0].Name | Should -BeExactly 'Snapshot-os-2026-03-05'
+        $plan.Items[0].Error | Should -BeNullOrEmpty
+    }
+
     It 'gives two different names to two disks of the same name' {
         $plan = Invoke-TestPlan -Disks @((New-TestDisk -Name 'data'), (New-TestDisk -Name 'data' -Lun 1))
         $names = @($plan.Items.Name)

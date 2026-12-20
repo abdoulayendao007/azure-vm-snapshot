@@ -30,9 +30,14 @@
         $PSCmdlet.ThrowTerminatingError($record)
     }
 
-    $config = Get-SnapshotConfig -ConfigPath $ConfigPath
-    $window = New-SnapshotWindow -Config $config -TenantId $TenantId
-    # Signs in once the window is drawn, so that the user sees what is happening
-    $window.Add_ContentRendered({ Invoke-GuiSafe { Connect-GuiSession } })
-    $null = $window.ShowDialog()
+    # -Verbose shows each step of the window (handlers run outside this call, they read this flag)
+    $script:GuiVerbose = $VerbosePreference.ToString()
+    try {
+        $config = Get-SnapshotConfig -ConfigPath $ConfigPath
+        $window = New-SnapshotWindow -Config $config -TenantId $TenantId
+        # Signs in once the window is drawn, so that the user sees what is happening
+        $window.Add_ContentRendered({ Invoke-GuiSafe { Connect-GuiSession } })
+        $null = $window.ShowDialog()
+    }
+    finally { $script:GuiVerbose = $null }
 }
