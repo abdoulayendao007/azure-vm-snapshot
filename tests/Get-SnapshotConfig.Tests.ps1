@@ -137,12 +137,35 @@ Describe 'Get-SnapshotConfig' {
         $config.Tags.Rules[0].Default | Should -BeExactly 'Équipe réseau'
     }
 
-    It 'accepts examples/settings.example.psd1' {
-        $example = Join-Path -Path (Get-RepoRoot) -ChildPath 'examples\settings.example.psd1'
+    It 'accepts the English example, with English tags and the Windows language' {
+        $example = Join-Path -Path (Get-RepoRoot) -ChildPath 'src\SnapshotVM\Examples\settings.example.psd1'
         $config = InModuleScope SnapshotVM -Parameters @{ ConfigPath = $example } { param($ConfigPath) Get-SnapshotConfig -ConfigPath $ConfigPath }
         $names = @($config.Tags.Rules | ForEach-Object { $_.Name })
-        $names | Should -Contain 'Createur'
-        $names | Should -Contain 'Date_de_creation'
-        $names | Should -Contain 'Date_de_fin'
+        foreach ($name in 'CreatedBy', 'Reason', 'CreatedOn', 'ExpiresOn', 'Environment', 'Location') { $names | Should -Contain $name }
+        $config.Ui.Language | Should -BeExactly 'auto'
+        $config.Environment.Map.acc | Should -BeExactly 'Acceptance'
+    }
+
+    It 'accepts the French example, with French tags and the Windows language' {
+        $example = Join-Path -Path (Get-RepoRoot) -ChildPath 'src\SnapshotVM\Examples\settings.example.fr.psd1'
+        $config = InModuleScope SnapshotVM -Parameters @{ ConfigPath = $example } { param($ConfigPath) Get-SnapshotConfig -ConfigPath $ConfigPath }
+        $names = @($config.Tags.Rules | ForEach-Object { $_.Name })
+        foreach ($name in 'Createur', 'Motif', 'Date_de_creation', 'Date_de_fin', 'Environnement', 'Localisation') { $names | Should -Contain $name }
+        $config.Ui.Language | Should -BeExactly 'auto'
+        $config.Environment.Map.dev | Should -BeExactly ('D' + [char]0xE9 + 'veloppement')
+        ($config.Tags.Rules | Where-Object { $_.Name -eq 'Centre_de_cout' }).Default | Should -BeExactly ([string][char]0xC0 + ' d' + [char]0xE9 + 'finir')
+    }
+
+    It 'gives both examples every key of the defaults' {
+        $defaults = Import-PowerShellDataFile -Path (Join-Path -Path (Get-RepoRoot) -ChildPath 'src\SnapshotVM\Config\settings.psd1')
+        foreach ($file in 'settings.example.psd1', 'settings.example.fr.psd1') {
+            $example = Import-PowerShellDataFile -Path (Join-Path -Path (Get-RepoRoot) -ChildPath "src\SnapshotVM\Examples\$file")
+            foreach ($section in $defaults.Keys) {
+                $example.ContainsKey($section) | Should -BeTrue -Because "$file needs the section $section"
+                foreach ($key in $defaults[$section].Keys) {
+                    $example[$section].ContainsKey($key) | Should -BeTrue -Because "$file needs $section.$key"
+                }
+            }
+        }
     }
 }

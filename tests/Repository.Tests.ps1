@@ -43,7 +43,7 @@ Describe 'Repository conventions' {
 Describe 'The example launcher of the window' {
     BeforeAll {
         . (Join-Path -Path $PSScriptRoot -ChildPath '_Helpers\TestHelpers.ps1')
-        $script:Launcher = Join-Path -Path (Get-RepoRoot) -ChildPath 'examples\Start-SnapshotVM.cmd'
+        $script:Launcher = Join-Path -Path (Get-RepoRoot) -ChildPath 'src\SnapshotVM\Examples\Start-SnapshotVM.cmd'
     }
 
     It 'exists, in pure ASCII with CRLF line endings' {
@@ -53,12 +53,25 @@ Describe 'The example launcher of the window' {
         [regex]::IsMatch([Text.Encoding]::ASCII.GetString($bytes), '(?<!\r)\n') | Should -BeFalse
     }
 
-    It 'opens Show-SnapshotVM in an STA PowerShell, from the installed module or the repository' {
+    It 'opens Show-SnapshotVM in an STA PowerShell, from the module of its own folder, otherwise the installed one' {
         $text = [IO.File]::ReadAllText($script:Launcher)
         $text | Should -Match 'powershell\.exe[^\r\n]*-STA'
         $text | Should -Match 'Show-SnapshotVM'
+        $text | Should -Match "'\.\.\\SnapshotVM\.psd1'"
         $text | Should -Match 'Import-Module SnapshotVM'
-        $text | Should -Match '\.\.\\src\\SnapshotVM\\SnapshotVM\.psd1'
         $text | Should -Match 'MessageBox'
+    }
+
+    It 'finds the module manifest one folder above it' {
+        $manifest = Join-Path -Path (Split-Path -Path $script:Launcher -Parent) -ChildPath '..\SnapshotVM.psd1'
+        Test-Path -LiteralPath $manifest -PathType Leaf | Should -BeTrue
+    }
+
+    It 'passes its folder through an environment variable, never inside quotes' {
+        $text = [IO.File]::ReadAllText($script:Launcher)
+        $text | Should -Match 'set "SNAPSHOTVM_LAUNCHER_DIR=%~dp0"'
+        $text | Should -Match '\$env:SNAPSHOTVM_LAUNCHER_DIR'
+        $text | Should -Not -Match "'%~dp0'"
+        $text | Should -Match '(?m)^setlocal\r?$'
     }
 }
