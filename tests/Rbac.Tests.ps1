@@ -38,6 +38,14 @@ Describe 'The minimal custom role' {
         @($script:Role.NotDataActions).Count | Should -Be 0
     }
 
+    It 'is presented last, as an option not yet validated, after the built-in roles and PIM' {
+        $readme = Get-Content -LiteralPath (Join-Path -Path (Get-RepoRoot) -ChildPath 'docs\rbac\README.md') -Raw
+        $headings = @([regex]::Matches($readme, '(?m)^## (.+)$') | ForEach-Object { $_.Groups[1].Value.Trim() })
+        $headings | Should -Be @('1. No special role is needed', '2. Built-in roles', '3. Privileged Identity Management (PIM)', '4. Optional: the minimal custom role SnapshotVM Operator')
+        $readme | Should -Match 'Not yet validated with a real account'
+        $readme | Should -Match '\| Virtual Machine Contributor alone \| \*\*No\*\* \|'
+    }
+
     It 'ships with a placeholder subscription only, never a real one' {
         @($script:Role.AssignableScopes) | Should -Be @('/subscriptions/00000000-0000-0000-0000-000000000000')
     }

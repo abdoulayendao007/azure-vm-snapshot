@@ -1,10 +1,43 @@
-# Minimal custom role for SnapshotVM
+# Permissions
 
-[SnapshotVM-Operator.json](SnapshotVM-Operator.json) is an Azure custom role with only what
-SnapshotVM needs: find VMs, read their disks, and create snapshots. It cannot delete a snapshot,
-change a disk or touch a VM.
+## 1. No special role is needed
 
-## Actions
+SnapshotVM signs in as you and uses your own Azure permissions, nothing more. **If you can create a
+snapshot of the disks of a VM in the Azure portal, SnapshotVM works.** It only finds the VMs you can
+read, and only creates snapshots where you are allowed to.
+
+## 2. Built-in roles
+
+| Role assigned on the subscription or resource group of the VM | Works? | Why |
+|---|---|---|
+| Owner | Yes | Every action |
+| Contributor | Yes | Every action except access management |
+| Reader + Disk Snapshot Contributor | Yes | Reader reads the VMs, disks and subscriptions; Disk Snapshot Contributor creates the snapshots |
+| Virtual Machine Contributor + Disk Snapshot Contributor | Yes | Virtual Machine Contributor reads the VMs and disks; Disk Snapshot Contributor creates the snapshots |
+| Virtual Machine Contributor alone | **No** | No `Microsoft.Compute/snapshots/*` action: the creation fails with `403 AuthorizationFailed` on `Microsoft.Compute/snapshots/write` |
+
+Disk Snapshot Contributor alone is not enough either: it cannot read a VM or a disk, so SnapshotVM
+cannot find the disks to snapshot.
+
+The snapshots are created in the resource group of the VM, or in `Snapshot.TargetResourceGroup` when
+it is set: the role that creates them must cover that resource group.
+
+## 3. Privileged Identity Management (PIM)
+
+With PIM, activate the role on the subscription or the resource group of the VM before you start.
+An activation on one subscription does not cover the others. When the role comes from a group that
+PIM activates, sign in again so that the new membership is seen (`Invoke-SnapshotVM -Reconnect`,
+or **Change account** in the window).
+
+## 4. Optional: the minimal custom role SnapshotVM Operator
+
+For organizations that want the strict minimum, [SnapshotVM-Operator.json](SnapshotVM-Operator.json)
+is a custom role that can only find VMs, read their disks and create snapshots. It cannot delete a
+snapshot, change a disk or touch a VM.
+
+> **Not yet validated with a real account.** The actions below come from the Microsoft documentation,
+> which describes what each action allows but not which actions each cmdlet calls. Test the role with
+> an account that has nothing else before you rely on it.
 
 | Action | Why SnapshotVM needs it | Microsoft description |
 |---|---|---|
@@ -17,39 +50,19 @@ change a disk or touch a VM.
 | `Microsoft.Compute/locations/operations/read` | Follow the creation, which runs as an asynchronous operation (`-AsJob`) | Gets the status of an asynchronous operation |
 | `Microsoft.Compute/locations/diskOperations/read` | Same, for operations on disks and snapshots | Gets the status of an asynchronous Disk operation |
 
+Not included, because SnapshotVM does not need them: `Microsoft.Resources/subscriptions/resourceGroups/read`
+(only to browse resource groups in the portal: add it if the operators check their snapshots there),
+the `beginGetAccess` actions (they give a SAS URI to download a disk or a snapshot), and any `delete`
+action (cleaning up old snapshots is another tool).
+
 Sources (Microsoft Learn):
+[Compute permissions](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/compute),
+[Management and governance permissions](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/management-and-governance),
+[Compute built-in roles](https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/compute),
+[Azure Resource Graph overview](https://learn.microsoft.com/en-us/azure/governance/resource-graph/overview),
+[Azure custom roles](https://learn.microsoft.com/en-us/azure/role-based-access-control/custom-roles).
 
-- [Azure permissions for Compute](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/compute)
-- [Azure permissions for Management and governance](https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/management-and-governance)
-  (`Microsoft.ResourceGraph` and `Microsoft.Resources`)
-- [Azure Resource Graph overview](https://learn.microsoft.com/en-us/azure/governance/resource-graph/overview):
-  a query only returns the resources the account can at least read.
-- [Azure custom roles](https://learn.microsoft.com/en-us/azure/role-based-access-control/custom-roles)
-
-Microsoft documents what each action allows, not which actions each cmdlet calls. The table maps
-the two by name and description. The two `locations/.../operations/read` actions are read-only and
-only follow the progress of a creation: they are included so that `-AsJob` never fails halfway.
-
-Not included, because SnapshotVM does not need them:
-
-- `Microsoft.Resources/subscriptions/resourceGroups/read`: only useful to browse resource groups in
-  the portal. Add it if the operators also check their snapshots there.
-- `Microsoft.Compute/disks/beginGetAccess/action` and `Microsoft.Compute/snapshots/beginGetAccess/action`:
-  they give a SAS URI to download a disk or a snapshot. SnapshotVM never exports anything.
-- Any `delete` action: cleaning up old snapshots is another tool.
-
-## Why not a built-in role?
-
-- **Virtual Machine Contributor** has no `Microsoft.Compute/snapshots/*` action: creating a snapshot
-  fails with `AuthorizationFailed` on `Microsoft.Compute/snapshots/write`. It also has no
-  `Microsoft.Resources/subscriptions/read` and no Resource Graph action, and it can change and
-  delete VMs and disks.
-- **Disk Snapshot Contributor** is meant for a backup vault ("Provides permission to backup vault
-  to manage disk snapshots."). It can delete snapshots and storage accounts and list storage account
-  keys, but cannot read a VM or a disk, so SnapshotVM cannot find the disks with it.
-- **Contributor** works, but gives far more than needed.
-
-## Create the role
+### Create and assign the role
 
 1. Copy `SnapshotVM-Operator.json` and replace `00000000-0000-0000-0000-000000000000` with the ID of
    your subscription. List several subscriptions in `AssignableScopes` if needed, or a management
@@ -69,18 +82,11 @@ Not included, because SnapshotVM does not need them:
 
    To change it later, add the `Id` returned at creation to the file and use `Set-AzRoleDefinition`
    (or `az role definition update`).
-3. Assign it to the operators, at the subscription or resource group of the VMs:
+3. Assign it on the subscription or the resource group of the VMs:
 
    ```powershell
    New-AzRoleAssignment -SignInName user@example.com -RoleDefinitionName 'SnapshotVM Operator' -Scope '/subscriptions/<subscription-id>'
    ```
 
-## Good to know
-
-- Permissions are checked per subscription and resource group: a VM is only found in the
-  subscriptions where the role is assigned, and the snapshots can only be created where
-  `snapshots/write` is granted (the resource group of the VM, or `Snapshot.TargetResourceGroup`).
-- With Privileged Identity Management (PIM), an activation on one subscription does not cover the
-  others. A role given through a group activated by PIM needs a new sign-in (`-Reconnect`).
-- Creating the role and assigning it need `Microsoft.Authorization/roleDefinitions/write` and
-  `Microsoft.Authorization/roleAssignments/write` (for example Owner or User Access Administrator).
+Creating and assigning a role need `Microsoft.Authorization/roleDefinitions/write` and
+`Microsoft.Authorization/roleAssignments/write` (for example Owner or User Access Administrator).
