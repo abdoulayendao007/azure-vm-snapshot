@@ -8,7 +8,7 @@
     PowerShellVersion    = '5.1'
     CompatiblePSEditions = @('Desktop', 'Core')
     RequiredModules      = @('Az.Accounts', 'Az.Compute', 'Az.ResourceGraph')
-    FunctionsToExport    = @('Invoke-SnapshotVM')
+    FunctionsToExport    = @('Invoke-SnapshotVM', 'Show-SnapshotVM')
     CmdletsToExport      = @()
     VariablesToExport    = @()
     AliasesToExport      = @()

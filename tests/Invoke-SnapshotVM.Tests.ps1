@@ -204,7 +204,8 @@ Describe 'Invoke-SnapshotVM' {
     }
 
     It 'adds the time when a snapshot of the same name already exists today' {
-        Mock -CommandName Get-AzSnapshot -ModuleName SnapshotVM -ParameterFilter { $SnapshotName -notmatch '-\d{4}$' } -MockWith { [pscustomobject]@{ Name = $SnapshotName } }
+        $today = (Get-Date).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+        Mock -CommandName Get-AzSnapshot -ModuleName SnapshotVM -MockWith { foreach ($disk in 'vm-app-prod-01-osdisk', 'data-a', 'data-b') { [pscustomobject]@{ Name = "Snapshot-$disk-$today" } } }.GetNewClosure()
         $results = @(Invoke-SnapshotVM -VmName 'vm-app-prod-01' -Tag @{ CreatedBy = 'Alex' } -NoReport)
         @($results | Where-Object { $_.Status -eq 'OK' } | ForEach-Object { $_.SnapshotName }) | Should -Match '-\d{4}-\d{2}-\d{2}-\d{4}$'
     }

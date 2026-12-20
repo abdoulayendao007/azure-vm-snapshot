@@ -1,0 +1,14 @@
+﻿<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{{GuiTenantTitle}}" Width="520" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" FontFamily="Segoe UI" FontSize="13">
+  <StackPanel Margin="14">
+    <TextBlock x:Name="TxtMessage" TextWrapping="Wrap" Margin="0,0,0,10"/>
+    <ListBox x:Name="ListTenants" MinHeight="80" MaxHeight="220" Margin="0,0,0,12"/>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+      <Button x:Name="BtnOk" Content="{{GuiOk}}" IsDefault="True" Padding="12,4" MinWidth="80" Margin="0,0,8,0"/>
+      <Button x:Name="BtnOtherAccount" Content="{{GuiOtherAccount}}" Padding="12,4" Margin="0,0,8,0"/>
+      <Button x:Name="BtnCancel" Content="{{GuiCancel}}" IsCancel="True" Padding="12,4" MinWidth="80"/>
+    </StackPanel>
+  </StackPanel>
+</Window>

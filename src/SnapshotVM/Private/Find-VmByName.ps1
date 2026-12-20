@@ -23,7 +23,7 @@
         [string[]]$SubscriptionId
     )
 
-    if ($Pattern -notmatch '^[A-Za-z0-9._-]{2,}$') { throw (Get-SnapshotMessage 'SearchInvalid' $Pattern) }
+    if (-not (Test-VmSearchText -Text $Pattern)) { throw (Get-SnapshotMessage 'SearchInvalid' $Pattern) }
 
     $operator = @{ Contains = 'contains'; StartsWith = 'startswith'; EndsWith = 'endswith' }[$Mode]
     $query = @"
@@ -94,4 +94,11 @@ function ConvertTo-TagTable {
         foreach ($property in $Tags.PSObject.Properties) { $table[[string]$property.Name] = [string]$property.Value }
     }
     return $table
+}
+
+function Test-VmSearchText {
+    # The rule of a search text: at least 2 characters, letters, digits, dot, underscore and hyphen only.
+    # Two characters at least keep a single letter from listing hundreds of VMs in a large environment.
+    param([string]$Text)
+    return [bool]($Text -match '^[A-Za-z0-9._-]{2,}$')
 }

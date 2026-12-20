@@ -200,6 +200,7 @@ function Test-SnapshotConfig {
         $null = & $checkType 'Environment.Map' $environment.Map ([hashtable]) $typeTable
     }
     $null = & $checkType 'Environment.Default' $environment.Default ([string]) $typeString
+    $null = & $checkType 'Environment.VmTag' $environment.VmTag ([string]) $typeString
     if ((& $checkType 'Environment.Colors' $environment.Colors ([hashtable]) $typeTable)) {
         $consoleColors = [enum]::GetNames([ConsoleColor])
         foreach ($color in $environment.Colors.Values) {

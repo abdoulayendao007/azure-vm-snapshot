@@ -128,18 +128,18 @@
             # The real Set-AzContext supports -WhatIf: without -WhatIf:$false, a -WhatIf run would read the wrong subscription
             $null = Set-AzContext -Subscription $Vm.SubscriptionId -Scope Process -WhatIf:$false -Confirm:$false -ErrorAction Stop
 
-            $disks = @(Get-VmDiskList -Vm $Vm)
-            $tagParameters = @{ Vm = $Vm; Config = $config; Date = $now; PromptValues = $Tag; PromptCallback = $promptCallback; AccountId = $session.AccountId; ExcludeTag = $ExcludeTag }
-            $tagResult = Resolve-SnapshotTags @tagParameters
-            if ($tagResult.Missing.Count -gt 0) {
-                if ($interactive) { throw (Get-SnapshotMessage 'TagsMissingPrompt' ($tagResult.Missing -join ', ')) }
-                throw (Get-SnapshotMessage 'TagsMissing' ($tagResult.Missing -join ', ') $tagResult.Missing[0])
+            $planParameters = @{ Vm = $Vm; Config = $config; Session = $session; Date = $now; PromptValues = $Tag; ExcludeTag = $ExcludeTag }
+            if ($promptCallback) { $planParameters.PromptCallback = $promptCallback }
+            $snapshotPlan = New-SnapshotPlan @planParameters
+            if ($snapshotPlan.Missing.Count -gt 0) {
+                if ($interactive) { throw (Get-SnapshotMessage 'TagsMissingPrompt' ($snapshotPlan.Missing -join ', ')) }
+                throw (Get-SnapshotMessage 'TagsMissing' ($snapshotPlan.Missing -join ', ') $snapshotPlan.Missing[0])
             }
-            $tags = $tagResult.Tags
+            $tags = $snapshotPlan.Tags
 
             # Interactive mode: the tags copied from the VM can be removed before anything is created
             $azureTagLimit = 50
-            $fromVm = @($tagResult.FromVm)
+            $fromVm = @($snapshotPlan.FromVm)
             if ($interactive -and $fromVm.Count -gt 0) {
                 Write-Host (Get-SnapshotMessage 'VmTagsHeader')
                 for ($i = 0; $i -lt $fromVm.Count; $i++) { Write-Host ('  {0}. {1} = {2}' -f ($i + 1), $fromVm[$i], $tags[$fromVm[$i]]) }
@@ -153,7 +153,7 @@
                         else { Write-Warning (Get-SnapshotMessage 'InvalidNumber' $token); $valid = $false; break }
                     }
                     if ($valid) {
-                        foreach ($number in $numbers) { $null = $tags.Remove($fromVm[$number - 1]) }
+                        foreach ($number in $numbers) { $null = $tags.Remove($fromVm[$number - 1]); $null = $snapshotPlan.Sources.Remove($fromVm[$number - 1]) }
                         if ($tags.Count -le $azureTagLimit) { break }
                         Write-Warning (Get-SnapshotMessage 'TagLimitPrompt' $tags.Count $azureTagLimit ($tags.Count - $azureTagLimit))
                     }
@@ -162,40 +162,22 @@
             # Azure rejects a resource with more than 50 tags: stop before creating anything
             if ($tags.Count -gt $azureTagLimit) { throw (Get-SnapshotMessage 'TagLimit' $tags.Count $azureTagLimit ($tags.Count - $azureTagLimit)) }
 
-            $snapshotTargetGroup = if ($config.Snapshot.TargetResourceGroup) { [string]$config.Snapshot.TargetResourceGroup } else { [string]$Vm.ResourceGroup }
-
-            # Names planned in this run count as taken: two disks of the same name get two names
-            $snapshotPlannedNames = New-Object -TypeName 'System.Collections.Generic.HashSet[string]' -ArgumentList ([StringComparer]::OrdinalIgnoreCase)
-            $isTaken = { param($Candidate) $snapshotPlannedNames.Contains($Candidate) -or (Test-SnapshotExists -ResourceGroupName $snapshotTargetGroup -Name $Candidate) }
-
-            $plan = foreach ($disk in $disks) {
-                $item = [pscustomobject]@{ Disk = $disk; Name = $null; Error = $null }
-                if (-not $disk.Skip) {
-                    try {
-                        $item.Name = Get-SnapshotName -DiskName $disk.Name -VmName $Vm.Name -Config $config -Date $now -Exists $isTaken
-                        $null = $snapshotPlannedNames.Add($item.Name)
-                    }
-                    catch { $item.Error = [string]$_.Exception.Message }
-                }
-                $item
-            }
-            $plan = @($plan)
+            $snapshotTargetGroup = $snapshotPlan.TargetGroup
+            $plan = @($snapshotPlan.Items)
 
             # Everything that will be created, checked before the confirmation
-            $culture = [Globalization.CultureInfo]::InvariantCulture
             $planLabels = @{}
             foreach ($key in 'BlockSubscription', 'PlanGroup', 'PlanType', 'PlanExpiry', 'BlockTags', 'BlockDisks') { $planLabels[$key] = Get-SnapshotMessage $key }
             $planWidth = (@($planLabels.Values) | Measure-Object -Property Length -Maximum).Maximum
             $planLine = { param([string]$Key, [string]$Value) Write-Host ('  {0} : {1}' -f $planLabels[$Key].PadRight($planWidth), $Value).TrimEnd() }
-            $forced = @($plan | Where-Object { $_.Name -and $_.Disk.ForceIncremental }).Count -gt 0
-            $type = if ($config.Snapshot.Incremental) { 'TypeIncremental' } elseif ($forced) { 'TypeMixed' } else { 'TypeFull' }
+            $type = $snapshotPlan.Type
 
             Write-Host ''
             & $writeLine (Get-SnapshotMessage 'PlanTitle' $Vm.Name) 'Cyan'
             & $planLine 'BlockSubscription' $Vm.SubscriptionName
             & $planLine 'PlanGroup' $snapshotTargetGroup
             & $planLine 'PlanType' (Get-SnapshotMessage $type)
-            & $planLine 'PlanExpiry' $now.AddDays($config.Snapshot.RetentionDays).ToString($config.Snapshot.DateFormat, $culture)
+            & $planLine 'PlanExpiry' $snapshotPlan.Expiry
             & $planLine 'BlockTags' ''
             $tagWidth = (@($tags.Keys) | Measure-Object -Property Length -Maximum).Maximum
             foreach ($tagName in @($tags.Keys | Sort-Object)) { Write-Host ('     {0} : {1}' -f ([string]$tagName).PadRight($tagWidth), $tags[$tagName]) }
@@ -224,32 +206,16 @@
                 }
             }
 
+            # The shared launcher asks the ShouldProcess of this command, so -WhatIf and -Confirm still apply
+            $invokeCmdlet = $PSCmdlet
+            $start = Start-SnapshotPlan -Plan $snapshotPlan -Config $config -ShouldProcess { param($Target, $Action) $invokeCmdlet.ShouldProcess($Target, $Action) }
             $results = New-Object -TypeName 'System.Collections.Generic.List[object]'
-            $launched = New-Object -TypeName 'System.Collections.Generic.List[object]'
-            foreach ($item in $plan) {
-                $disk = $item.Disk
-                $line = [pscustomobject]@{
-                    VmName = $Vm.Name; Subscription = [string]$Vm.SubscriptionName; ResourceGroup = $snapshotTargetGroup; Role = $disk.Role; Lun = $disk.Lun
-                    DiskName = [string]$disk.Name; SnapshotName = [string]$item.Name; Status = 'Skipped'; Message = ''
-                    Timestamp = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss', $culture); SnapshotId = ''
-                }
-                if ($disk.Skip) { $line.Message = Get-SnapshotMessage $disk.SkipReason; $results.Add($line); continue }
-                if ($item.Error) { $line.Status = 'Failed'; $line.Message = $item.Error; $results.Add($line); continue }
-                if (-not $PSCmdlet.ShouldProcess(('{0} ({1})' -f $item.Name, $snapshotTargetGroup), (Get-SnapshotMessage 'ActionCreate' $disk.Name))) { continue }
-                try {
-                    $job = New-VmDiskSnapshot -Disk $disk -Name $item.Name -Tags $tags -ResourceGroupName $snapshotTargetGroup -Config $config
-                    $launched.Add([pscustomobject]@{ Job = $job; Disk = $disk; SnapshotName = $item.Name })
-                }
-                catch {
-                    $line.Status = 'Failed'
-                    $line.Message = [string]$_.Exception.Message
-                    $results.Add($line)
-                }
-            }
+            foreach ($result in @($start.Results)) { $results.Add($result) }
+            $launched = @($start.Launched)
 
             if ($launched.Count -gt 0) {
                 Write-Host (Get-SnapshotMessage 'Waiting' $launched.Count)
-                foreach ($result in @(Receive-SnapshotJob -Launched $launched.ToArray() -VmName $Vm.Name -Subscription $Vm.SubscriptionName -ResourceGroupName $snapshotTargetGroup)) { $results.Add($result) }
+                foreach ($result in @(Receive-SnapshotJob -Launched $launched -VmName $Vm.Name -Subscription $Vm.SubscriptionName -ResourceGroupName $snapshotTargetGroup)) { $results.Add($result) }
             }
             if ($WhatIfPreference) { Write-Host (Get-SnapshotMessage 'WhatIfDone' $toCreate.Count); return }
 

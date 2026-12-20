@@ -2,8 +2,8 @@
     . (Join-Path -Path $PSScriptRoot -ChildPath '_Helpers\TestHelpers.ps1')
     $repoFiles = @(Get-RepoFile)
     $binary = @('.png', '.jpg', '.jpeg', '.gif', '.ico', '.zip')
-    $powerShellFiles = @($repoFiles | Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1') } | ForEach-Object { @{ Name = $_.Name; FullName = $_.FullName } })
-    $crlfFiles = @($repoFiles | Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1', '.cmd') } | ForEach-Object { @{ Name = $_.Name; FullName = $_.FullName } })
+    $powerShellFiles = @($repoFiles | Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1', '.xaml') } | ForEach-Object { @{ Name = $_.Name; FullName = $_.FullName } })
+    $crlfFiles = @($repoFiles | Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1', '.xaml', '.cmd') } | ForEach-Object { @{ Name = $_.Name; FullName = $_.FullName } })
     $textFiles = @($repoFiles | Where-Object { $_.Extension -notin $binary } | ForEach-Object { @{ Name = $_.Name; FullName = $_.FullName } })
 }
 
@@ -27,14 +27,38 @@ Describe 'Repository conventions' {
         ($text.Contains([string][char]0x2014) -or $text.Contains([string][char]0x2013)) | Should -BeFalse
     }
 
-    It 'Private functions never call Read-Host' {
-        $private = Join-Path -Path (Get-RepoRoot) -ChildPath 'src\SnapshotVM\Private'
-        @(Get-ChildItem -LiteralPath $private -Filter '*.ps1' -File | Select-String -Pattern '\bRead-Host\b') | Should -BeNullOrEmpty
+    It 'Private functions and the window never call Read-Host' {
+        $module = Join-Path -Path (Get-RepoRoot) -ChildPath 'src\SnapshotVM'
+        $files = @(Get-ChildItem -LiteralPath (Join-Path -Path $module -ChildPath 'Private') -Filter '*.ps1' -File -Recurse) + @(Get-Item -LiteralPath (Join-Path -Path $module -ChildPath 'Public\Show-SnapshotVM.ps1'))
+        @($files | Select-String -Pattern '\bRead-Host\b') | Should -BeNullOrEmpty
     }
 
     It 'the module manifest is valid' {
         if (-not (Get-Module -ListAvailable -Name Az.Accounts)) { Set-ItResult -Skipped -Because 'the Az modules are not installed' }
         $manifest = Join-Path -Path (Get-RepoRoot) -ChildPath 'src\SnapshotVM\SnapshotVM.psd1'
         { Test-ModuleManifest -Path $manifest -ErrorAction Stop } | Should -Not -Throw
+    }
+}
+
+Describe 'The example launcher of the window' {
+    BeforeAll {
+        . (Join-Path -Path $PSScriptRoot -ChildPath '_Helpers\TestHelpers.ps1')
+        $script:Launcher = Join-Path -Path (Get-RepoRoot) -ChildPath 'examples\Start-SnapshotVM.cmd'
+    }
+
+    It 'exists, in pure ASCII with CRLF line endings' {
+        Test-Path -LiteralPath $script:Launcher | Should -BeTrue
+        $bytes = [IO.File]::ReadAllBytes($script:Launcher)
+        @($bytes | Where-Object { $_ -gt 127 }).Count | Should -Be 0
+        [regex]::IsMatch([Text.Encoding]::ASCII.GetString($bytes), '(?<!\r)\n') | Should -BeFalse
+    }
+
+    It 'opens Show-SnapshotVM in an STA PowerShell, from the installed module or the repository' {
+        $text = [IO.File]::ReadAllText($script:Launcher)
+        $text | Should -Match 'powershell\.exe[^\r\n]*-STA'
+        $text | Should -Match 'Show-SnapshotVM'
+        $text | Should -Match 'Import-Module SnapshotVM'
+        $text | Should -Match '\.\.\\src\\SnapshotVM\\SnapshotVM\.psd1'
+        $text | Should -Match 'MessageBox'
     }
 }

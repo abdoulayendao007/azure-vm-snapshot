@@ -21,7 +21,8 @@
         VM tags not to copy for this run, on top of Tags.ExcludeVmTags.
     .OUTPUTS
         [pscustomobject] with Tags ([hashtable]), Missing ([string[]]) and FromVm ([string[]]: the
-        names in Tags copied from the VM and not set by a rule, which the user may remove).
+        names in Tags copied from the VM and not set by a rule, which the user may remove) and Sources ([hashtable]: where
+        each tag comes from: Vm, Fixed, Computed, Prompt, Default or Param).
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -47,6 +48,7 @@
     }
 
     $tags = @{}
+    $sources = @{}
     $fromVm = New-Object -TypeName 'System.Collections.Generic.List[string]'
     if ($Config.Tags.CopyAllVmTags) {
         $excluded = @(@($Config.Tags.ExcludeVmTags) + @($ExcludeTag) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
@@ -55,6 +57,7 @@
             foreach ($pattern in $excluded) { if ($key -like [string]$pattern) { $isExcluded = $true; break } }
             if ($isExcluded) { continue }
             $tags[$key] = $vmTags[$key]
+            $sources[$key] = 'Vm'
             $fromVm.Add($key)
         }
     }
@@ -64,6 +67,7 @@
         $name = [string]$rule.Name
         $value = $null
         $required = $false
+        $source = [string]$rule.Source
 
         switch ($rule.Source) {
             'Fixed' { $value = $rule.Value }
@@ -77,11 +81,12 @@
                 if ($vmTags.ContainsKey($vmTagName)) { $value = $vmTags[$vmTagName] }
                 else {
                     switch ($rule.IfMissing) {
-                        'Default' { $value = $rule.Default }
-                        'Computed' { $value = Get-ComputedTagValue -Rule $rule -Vm $Vm -Config $Config -Date $Date -AccountId $AccountId }
+                        'Default' { $value = $rule.Default; $source = 'Default' }
+                        'Computed' { $value = Get-ComputedTagValue -Rule $rule -Vm $Vm -Config $Config -Date $Date -AccountId $AccountId ; $source = 'Computed' }
                         'Prompt' {
                             $required = $true
                             $value = Get-PromptedTagValue -Rule $rule -PromptValues $PromptValues -PromptCallback $PromptCallback
+                            $source = 'Prompt'
                         }
                     }
                 }
@@ -94,9 +99,12 @@
         }
 
         # Remove first, so that the rule also sets the spelling of the tag name
+        if ($source -eq 'Prompt') { $source = Get-PromptedTagSource -Rule $rule -Value ([string]$value) -PromptValues $PromptValues }
+        foreach ($key in @($sources.Keys)) { if ($key -ieq $name) { $sources.Remove($key) } }
         $tags.Remove($name)
         foreach ($copied in @($fromVm)) { if ($copied -ieq $name) { $null = $fromVm.Remove($copied) } }
         $tags[$name] = [string]$value
+        $sources[$name] = $source
     }
 
     # Values given explicitly (-Tag) win: a key without a prompt rule adds the tag or overrides the rule's value
@@ -110,8 +118,10 @@
         # Keep the spelling of the rule when one exists
         $ruleName = @($Config.Tags.Rules | Where-Object { [string]$_.Name -ieq $name } | ForEach-Object { [string]$_.Name } | Select-Object -First 1)
         if ($ruleName.Count -gt 0) { $name = $ruleName[0] }
+        foreach ($existing in @($sources.Keys)) { if ($existing -ieq $name) { $sources.Remove($existing) } }
         $tags.Remove($name)
         $tags[$name] = $value
+        $sources[$name] = 'Param'
         foreach ($copied in @($fromVm)) { if ($copied -ieq $name) { $null = $fromVm.Remove($copied) } }
     }
 
@@ -119,6 +129,7 @@
         Tags    = $tags
         Missing = [string[]]$missing.ToArray()
         FromVm  = [string[]]@($fromVm.ToArray() | Sort-Object)
+        Sources = $sources
     }
 }
 
@@ -175,8 +186,20 @@ function Clear-SnapshotPromptCache {
     <#
     .SYNOPSIS
         Forgets the values remembered for AskOncePerSession rules.
+        With -Name, forgets only the value of that tag.
     #>
     [CmdletBinding()]
-    param()
+    param([string]$Name)
+    if ($Name) { if ($script:PromptCache) { $script:PromptCache.Remove($Name) }; return }
     $script:PromptCache = @{}
+}
+
+function Get-PromptedTagSource {
+    # Param: given by the caller (-Tag, or a field of the window); Default: the rule default; Prompt: typed when asked
+    param($Rule, [string]$Value, [hashtable]$PromptValues)
+
+    $name = [string]$Rule.Name
+    if ($PromptValues.ContainsKey($name) -and -not [string]::IsNullOrWhiteSpace([string]$PromptValues[$name])) { return 'Param' }
+    if (-not [string]::IsNullOrWhiteSpace([string]$Rule.Default) -and $Value -ceq ([string]$Rule.Default).Trim()) { return 'Default' }
+    return 'Prompt'
 }

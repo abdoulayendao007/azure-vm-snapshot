@@ -1,0 +1,224 @@
+﻿<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{{GuiTitle}}" Height="900" Width="1100" MinHeight="600" MinWidth="900"
+        WindowStartupLocation="CenterScreen" Background="#F4F5F7" FontFamily="Segoe UI" FontSize="13">
+  <Window.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Padding" Value="12,4"/>
+      <Setter Property="MinWidth" Value="90"/>
+    </Style>
+    <Style x:Key="Card" TargetType="Border">
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="BorderBrush" Value="#D0D4DA"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="4"/>
+      <Setter Property="Padding" Value="10"/>
+      <Setter Property="Margin" Value="0,0,0,8"/>
+    </Style>
+    <Style x:Key="Cell" TargetType="TextBlock">
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+      <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+      <Setter Property="Padding" Value="2,0"/>
+    </Style>
+    <Style x:Key="Title" TargetType="TextBlock">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Margin" Value="0,0,0,6"/>
+    </Style>
+  </Window.Resources>
+  <Grid Margin="12">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="2*" MinHeight="90"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="3*" MinHeight="120"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="130"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+
+    <!-- Account and subscriptions -->
+    <Border Grid.Row="0" Style="{StaticResource Card}">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <TextBlock Grid.Column="0" Text="{{GuiAccount}}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+        <TextBlock Grid.Column="1" x:Name="TxtAccount" Text="{{GuiNotConnected}}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+        <Button Grid.Column="2" x:Name="BtnSignIn" Content="{{GuiSignIn}}" Margin="8,0,0,0"/>
+        <Button Grid.Column="3" x:Name="BtnAccount" Content="{{GuiChangeAccount}}" Margin="8,0,0,0"/>
+        <Expander Grid.Row="1" Grid.ColumnSpan="4" Header="{{GuiSubscriptions}}" Margin="0,8,0,0">
+          <ListBox x:Name="ListSubscriptions" MaxHeight="110" Margin="0,4,0,0" BorderThickness="0"/>
+        </Expander>
+      </Grid>
+    </Border>
+
+    <!-- Search -->
+    <Grid Grid.Row="1" Margin="0,0,0,8">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="280"/>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
+      <TextBlock Grid.Column="0" Text="{{GuiSearchLabel}}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+      <TextBox Grid.Column="1" x:Name="TxtSearch" Padding="4,3"/>
+      <Button Grid.Column="2" x:Name="BtnSearch" Content="{{GuiSearch}}" Margin="8,0"/>
+      <TextBlock Grid.Column="3" x:Name="TxtResultCount" VerticalAlignment="Center" Foreground="#555555"/>
+    </Grid>
+
+    <!-- VMs found -->
+    <DataGrid Grid.Row="2" x:Name="GridVms" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
+              HeadersVisibility="Column" GridLinesVisibility="Horizontal" Margin="0,0,0,8" Background="White">
+      <!-- The selected row stays marked when the focus moves to the tags: the cells no longer paint the system selection -->
+      <DataGrid.RowStyle>
+        <Style TargetType="DataGridRow">
+          <Setter Property="BorderThickness" Value="4,0,0,0"/>
+          <Setter Property="BorderBrush" Value="Transparent"/>
+          <Style.Triggers>
+            <Trigger Property="IsSelected" Value="True">
+              <Setter Property="Background" Value="#CCE4F7"/>
+              <Setter Property="FontWeight" Value="SemiBold"/>
+              <Setter Property="BorderBrush" Value="#0078D4"/>
+              <Setter Property="BorderThickness" Value="4,0,0,0"/>
+            </Trigger>
+          </Style.Triggers>
+        </Style>
+      </DataGrid.RowStyle>
+      <DataGrid.CellStyle>
+        <Style TargetType="DataGridCell">
+          <Style.Triggers>
+            <Trigger Property="IsSelected" Value="True">
+              <Setter Property="Background" Value="Transparent"/>
+              <Setter Property="BorderBrush" Value="Transparent"/>
+              <Setter Property="Foreground" Value="Black"/>
+            </Trigger>
+          </Style.Triggers>
+        </Style>
+      </DataGrid.CellStyle>
+      <DataGrid.Columns>
+        <DataGridTextColumn Header="{{GuiColName}}" Binding="{Binding Name}" Width="2*" ElementStyle="{StaticResource Cell}"/>
+        <DataGridTextColumn Header="{{GuiColEnvironment}}" Binding="{Binding Environment}" Width="110">
+          <DataGridTextColumn.ElementStyle>
+            <Style TargetType="TextBlock" BasedOn="{StaticResource Cell}">
+              <Setter Property="Foreground" Value="{Binding EnvironmentColor}"/>
+              <Setter Property="FontWeight" Value="SemiBold"/>
+              <Style.Triggers>
+                <!-- On the selected row, the text follows the other cells: white on blue, black on grey when the window is inactive -->
+                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                  <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridCell}}"/>
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </DataGridTextColumn.ElementStyle>
+        </DataGridTextColumn>
+        <DataGridTextColumn Header="{{GuiColSubscription}}" Binding="{Binding Subscription}" Width="1.3*" ElementStyle="{StaticResource Cell}"/>
+        <DataGridTextColumn Header="{{GuiColGroup}}" Binding="{Binding ResourceGroup}" Width="1.5*" ElementStyle="{StaticResource Cell}"/>
+        <DataGridTextColumn Header="{{GuiColRegion}}" Binding="{Binding Region}" Width="1.2*" MinWidth="110" ElementStyle="{StaticResource Cell}"/>
+        <DataGridTextColumn Header="{{GuiColSizeOs}}" Binding="{Binding SizeOs}" Width="1.6*" MinWidth="150" ElementStyle="{StaticResource Cell}"/>
+        <DataGridTextColumn Header="{{GuiColDisks}}" Binding="{Binding Disks}" Width="100" ElementStyle="{StaticResource Cell}"/>
+        <DataGridTextColumn Header="{{GuiColState}}" Binding="{Binding State}" Width="90" ElementStyle="{StaticResource Cell}"/>
+      </DataGrid.Columns>
+    </DataGrid>
+
+    <GridSplitter Grid.Row="3" Height="6" HorizontalAlignment="Stretch" VerticalAlignment="Center" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Background="#D0D4DA" Margin="0,0,0,6" Cursor="SizeNS"/>
+
+    <!-- Selected VM: disks and tags -->
+    <Border Grid.Row="4" Style="{StaticResource Card}">
+      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="16"/>
+          <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <StackPanel Grid.Column="0">
+          <TextBlock x:Name="TxtVmTitle" Text="{{GuiNoVm}}" FontSize="15" FontWeight="Bold" TextWrapping="Wrap" Margin="0,0,0,4"/>
+          <TextBlock x:Name="TxtVmInfo" Foreground="#444444" TextWrapping="Wrap" Margin="0,0,0,8"/>
+          <TextBlock Text="{{GuiDisks}}" Style="{StaticResource Title}"/>
+          <ListBox x:Name="ListDisks" FontFamily="Consolas" FontSize="12" MaxHeight="150" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding}" TextWrapping="Wrap"/>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </StackPanel>
+        <StackPanel Grid.Column="2" x:Name="PanelTags" IsEnabled="False">
+          <TextBlock Text="{{GuiTags}}" Style="{StaticResource Title}"/>
+          <Grid Margin="0,0,0,4">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="60"/>
+              <ColumnDefinition Width="150"/>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="110"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="{{GuiColKeep}}" Foreground="#555555"/>
+            <TextBlock Grid.Column="1" Text="{{GuiColTag}}" Foreground="#555555"/>
+            <TextBlock Grid.Column="2" Text="{{GuiColValue}}" Foreground="#555555"/>
+            <TextBlock Grid.Column="3" Text="{{GuiColOrigin}}" Foreground="#555555"/>
+          </Grid>
+          <ScrollViewer MaxHeight="170" VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="PanelTagRows"/>
+          </ScrollViewer>
+        </StackPanel>
+      </Grid>
+      </ScrollViewer>
+    </Border>
+
+    <!-- Create -->
+    <Grid Grid.Row="5" Margin="0,0,0,8">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+      <TextBlock Grid.Column="0" x:Name="TxtHint" Foreground="#B00020" VerticalAlignment="Center" TextWrapping="Wrap"/>
+      <Button Grid.Column="1" x:Name="BtnCreate" IsEnabled="False" FontWeight="SemiBold" Padding="16,6">
+        <TextBlock x:Name="TxtCreate" Text="{{GuiCreate}}" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="460"/>
+      </Button>
+    </Grid>
+
+    <!-- Results and log -->
+    <Grid Grid.Row="6">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="3*"/>
+        <ColumnDefinition Width="8"/>
+        <ColumnDefinition Width="2*"/>
+      </Grid.ColumnDefinitions>
+      <DockPanel Grid.Column="0">
+        <TextBlock DockPanel.Dock="Top" Text="{{GuiResults}}" Style="{StaticResource Title}"/>
+        <DataGrid x:Name="GridResults" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column" Background="White">
+          <DataGrid.RowStyle>
+            <Style TargetType="DataGridRow">
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding Status}" Value="OK"><Setter Property="Foreground" Value="#1B7F3B"/></DataTrigger>
+                <DataTrigger Binding="{Binding Status}" Value="Failed"><Setter Property="Foreground" Value="#B00020"/></DataTrigger>
+                <DataTrigger Binding="{Binding Status}" Value="Skipped"><Setter Property="Foreground" Value="#9A6700"/></DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </DataGrid.RowStyle>
+          <DataGrid.Columns>
+            <DataGridTextColumn Header="{{GuiColStatus}}" Binding="{Binding Status}" Width="70" ElementStyle="{StaticResource Cell}"/>
+            <DataGridTextColumn Header="{{GuiColDisk}}" Binding="{Binding DiskName}" Width="*" ElementStyle="{StaticResource Cell}"/>
+            <DataGridTextColumn Header="{{GuiColSnapshot}}" Binding="{Binding SnapshotName}" Width="1.5*" ElementStyle="{StaticResource Cell}"/>
+            <DataGridTextColumn Header="{{GuiColMessage}}" Binding="{Binding Message}" Width="*" ElementStyle="{StaticResource Cell}"/>
+          </DataGrid.Columns>
+        </DataGrid>
+      </DockPanel>
+      <DockPanel Grid.Column="2">
+        <TextBlock DockPanel.Dock="Top" Text="{{GuiLog}}" Style="{StaticResource Title}"/>
+        <TextBox x:Name="TxtLog" IsReadOnly="True" FontFamily="Consolas" FontSize="11" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"/>
+      </DockPanel>
+    </Grid>
+
+    <!-- Status bar -->
+    <TextBlock Grid.Row="7" x:Name="TxtStatus" Text="{{GuiReady}}" Margin="0,6,0,0" Foreground="#555555"/>
+  </Grid>
+</Window>
