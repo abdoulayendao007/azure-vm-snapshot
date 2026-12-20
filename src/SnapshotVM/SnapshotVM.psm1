@@ -3,7 +3,7 @@
 
 $script:ModuleRoot = $PSScriptRoot
 
-foreach ($folder in 'Private', 'Public') {
+foreach ($folder in 'Private', 'Private/Gui', 'Public') {
     $path = Join-Path -Path $PSScriptRoot -ChildPath $folder
     if (Test-Path -LiteralPath $path) {
         foreach ($file in (Get-ChildItem -LiteralPath $path -Filter '*.ps1' -File | Sort-Object -Property Name)) {

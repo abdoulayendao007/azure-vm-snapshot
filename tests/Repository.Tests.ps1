@@ -2,8 +2,8 @@
     . (Join-Path -Path $PSScriptRoot -ChildPath '_Helpers\TestHelpers.ps1')
     $repoFiles = @(Get-RepoFile)
     $binary = @('.png', '.jpg', '.jpeg', '.gif', '.ico', '.zip')
-    $powerShellFiles = @($repoFiles | Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1') } | ForEach-Object { @{ Name = $_.Name; FullName = $_.FullName } })
-    $crlfFiles = @($repoFiles | Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1', '.cmd') } | ForEach-Object { @{ Name = $_.Name; FullName = $_.FullName } })
+    $powerShellFiles = @($repoFiles | Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1', '.xaml') } | ForEach-Object { @{ Name = $_.Name; FullName = $_.FullName } })
+    $crlfFiles = @($repoFiles | Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1', '.xaml', '.cmd') } | ForEach-Object { @{ Name = $_.Name; FullName = $_.FullName } })
     $textFiles = @($repoFiles | Where-Object { $_.Extension -notin $binary } | ForEach-Object { @{ Name = $_.Name; FullName = $_.FullName } })
 }
 
