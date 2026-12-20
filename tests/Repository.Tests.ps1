@@ -39,3 +39,26 @@ Describe 'Repository conventions' {
         { Test-ModuleManifest -Path $manifest -ErrorAction Stop } | Should -Not -Throw
     }
 }
+
+Describe 'The example launcher of the window' {
+    BeforeAll {
+        . (Join-Path -Path $PSScriptRoot -ChildPath '_Helpers\TestHelpers.ps1')
+        $script:Launcher = Join-Path -Path (Get-RepoRoot) -ChildPath 'examples\Start-SnapshotVM.cmd'
+    }
+
+    It 'exists, in pure ASCII with CRLF line endings' {
+        Test-Path -LiteralPath $script:Launcher | Should -BeTrue
+        $bytes = [IO.File]::ReadAllBytes($script:Launcher)
+        @($bytes | Where-Object { $_ -gt 127 }).Count | Should -Be 0
+        [regex]::IsMatch([Text.Encoding]::ASCII.GetString($bytes), '(?<!\r)\n') | Should -BeFalse
+    }
+
+    It 'opens Show-SnapshotVM in an STA PowerShell, from the installed module or the repository' {
+        $text = [IO.File]::ReadAllText($script:Launcher)
+        $text | Should -Match 'powershell\.exe[^\r\n]*-STA'
+        $text | Should -Match 'Show-SnapshotVM'
+        $text | Should -Match 'Import-Module SnapshotVM'
+        $text | Should -Match '\.\.\\src\\SnapshotVM\\SnapshotVM\.psd1'
+        $text | Should -Match 'MessageBox'
+    }
+}
