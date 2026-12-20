@@ -153,6 +153,7 @@
     GuiReasonMissing        = "À remplir : {0}"
     GuiReasonTagLimit       = "Les snapshots auraient {0} tags, et Azure en accepte {1} au maximum : décochez-en au moins {2}."
     GuiConnecting           = "Connexion..."
+    GuiSignInBrowser        = "Une page de connexion s'ouvre dans le navigateur. Si cette fenêtre ne répond plus, fermez-la et relancez SnapshotVM."
     GuiAccountValue         = "{0} (tenant {1})"
     GuiSignInCancelled      = "Connexion annulée. Utilisez Se connecter pour réessayer."
     GuiSignInFirst          = "Connectez-vous d'abord."

@@ -284,9 +284,74 @@ Describe 'Show-SnapshotVM' {
             $labels | Should -Be @('Lab tenant (lab.example.invalid) (current)', 'Other (other.example.invalid)')
         }
     }
+    Context 'review fixes' {
+        It 'does not search again when Enter is pressed in a tag field: only the search box searches on Enter' {
+            $state = Invoke-Gui {
+                Connect-GuiSession
+                $script:Gui.Ui.TxtSearch.Text = 'app'
+                $searched = Invoke-GuiSearchKey -Key ([Windows.Input.Key]::Enter)
+                $other = Invoke-GuiSearchKey -Key ([Windows.Input.Key]::A)
+                [pscustomobject]@{ Default = $script:Gui.Ui.BtnSearch.IsDefault; Searched = $searched; Other = $other; Count = $script:Gui.Ui.GridVms.Items.Count }
+            }
+            $state.Default | Should -BeFalse
+            $state.Searched | Should -BeTrue
+            $state.Other | Should -BeFalse
+            $state.Count | Should -Be 1
+        }
+
+        It 'never tells the user of the window to press Ctrl+C while signing in' {
+            Mock -CommandName Get-AzContext -ModuleName SnapshotVM -MockWith { $null }
+            Mock -CommandName Connect-AzAccount -ModuleName SnapshotVM -MockWith { throw 'User canceled authentication.' }
+            $log = Invoke-Gui {
+                Connect-GuiSession
+                $script:Gui.Ui.TxtLog.Text
+            }
+            $log | Should -Not -BeLike '*Ctrl+C*'
+            $expected = InModuleScope SnapshotVM { Set-SnapshotLanguage -Language 'en'; Get-SnapshotMessage 'GuiSignInBrowser' }
+            $log | Should -BeLike ('*{0}*' -f $expected)
+        }
+
+        It 'writes no tag for an input the user emptied, even with a default or a value kept for the session' {
+            $rules = @(
+                @{ Name = 'Ticket'; Source = 'Prompt'; Required = $false; AskOncePerSession = $true }
+                @{ Name = 'Team'; Source = 'Prompt'; Required = $false; Default = 'Team-A' }
+            )
+            $null = Invoke-Gui -Rules $rules {
+                Connect-GuiSession
+                $script:Gui.Ui.TxtSearch.Text = 'app'
+                Invoke-GuiSearch
+                Select-GuiVm -Row $script:Gui.Ui.GridVms.Items[0]
+                $script:Gui.Boxes['Ticket'].Text = 'CHG-1'
+                $script:Gui.Boxes['Ticket'].Text = ''
+                $script:Gui.Boxes['Team'].Text = ''
+                Start-GuiSnapshot
+                Complete-GuiSnapshot
+            }
+            Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 3 -Exactly
+            Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 0 -ParameterFilter { $Tag.ContainsKey('Ticket') -or $Tag.ContainsKey('Team') }
+        }
+
+        It 'empties the VM list when changing account fails, and loads no VM without a session' {
+            $state = Invoke-Gui {
+                Connect-GuiSession
+                $script:Gui.Ui.TxtSearch.Text = 'app'
+                Invoke-GuiSearch
+                $row = $script:Gui.Ui.GridVms.Items[0]
+                Mock -CommandName Connect-AzAccount -MockWith { throw 'User canceled authentication.' }
+                Connect-GuiSession -Reconnect
+                Select-GuiVm -Row $row
+                [pscustomobject]@{ Count = $script:Gui.Ui.GridVms.Items.Count; Plan = $script:Gui.Plan; Session = $script:Gui.Session }
+            }
+            $state.Count | Should -Be 0
+            $state.Plan | Should -BeNullOrEmpty
+            $state.Session | Should -BeNullOrEmpty
+            Should -Invoke Get-AzVM -ModuleName SnapshotVM -Times 0
+        }
+    }
 }
 
 Describe 'Show-SnapshotVM checks' {
+
     It 'stops with a clear message, without any window, where WPF cannot run' {
         Mock -CommandName Get-GuiUnsupportedReason -ModuleName SnapshotVM -MockWith { 'GuiWindowsOnly' }
         Mock -CommandName New-SnapshotWindow -ModuleName SnapshotVM -MockWith { throw 'must not be called' }

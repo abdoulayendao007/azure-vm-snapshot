@@ -153,6 +153,7 @@
     GuiReasonMissing        = "To fill in: {0}"
     GuiReasonTagLimit       = "The snapshots would have {0} tags, and Azure accepts {1} at most: untick at least {2}."
     GuiConnecting           = "Signing in..."
+    GuiSignInBrowser        = "A sign-in page opens in your browser. If this window stops responding, close it and start SnapshotVM again."
     GuiAccountValue         = "{0} (tenant {1})"
     GuiSignInCancelled      = "Sign-in cancelled. Use Sign in to try again."
     GuiSignInFirst          = "Sign in first."

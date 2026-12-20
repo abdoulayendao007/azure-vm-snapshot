@@ -186,9 +186,11 @@ function Clear-SnapshotPromptCache {
     <#
     .SYNOPSIS
         Forgets the values remembered for AskOncePerSession rules.
+        With -Name, forgets only the value of that tag.
     #>
     [CmdletBinding()]
-    param()
+    param([string]$Name)
+    if ($Name) { if ($script:PromptCache) { $script:PromptCache.Remove($Name) }; return }
     $script:PromptCache = @{}
 }
 

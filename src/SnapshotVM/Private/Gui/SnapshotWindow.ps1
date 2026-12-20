@@ -23,12 +23,14 @@
     $script:Gui = [pscustomobject]@{
         Window = $window; Ui = $ui; Config = $Config; TenantId = $TenantId; Session = $null
         Row = $null; Plan = $null; Fields = @(); Boxes = @{}; Prompt = @{}; Removed = @(); Date = Get-Date
-        Launched = @(); Results = @(); Timer = $null; Busy = $false
+        Cleared = @(); Launched = @(); Results = @(); Timer = $null; Busy = $false
     }
 
     $ui.BtnSignIn.Add_Click({ Invoke-GuiSafe { Connect-GuiSession } })
     $ui.BtnAccount.Add_Click({ Invoke-GuiSafe { Connect-GuiSession -Reconnect } })
     $ui.BtnSearch.Add_Click({ Invoke-GuiSafe { Invoke-GuiSearch } })
+    # Enter searches only from the search box: in a tag field it must not reload the list and lose the VM
+    $ui.TxtSearch.Add_KeyDown({ param($sender, $eventArgs) if (Invoke-GuiSearchKey -Key $eventArgs.Key) { $eventArgs.Handled = $true } })
     $ui.GridVms.Add_SelectionChanged({
             $row = $script:Gui.Ui.GridVms.SelectedItem
             if ($row -and -not $script:Gui.Busy) { Invoke-GuiSafe { Select-GuiVm -Row $script:Gui.Ui.GridVms.SelectedItem } }
@@ -91,7 +93,14 @@ function Connect-GuiSession {
 
     $ui = $script:Gui.Ui
     Set-GuiBusy -On $true -Text (Get-SnapshotMessage 'GuiConnecting')
-    $notify = { param([string]$Message) Write-GuiLog $Message; $script:Gui.Ui.TxtStatus.Text = $Message; Update-GuiView }
+    $notify = {
+        param([string]$Message)
+        # The console advice (Ctrl+C) means nothing in a window without console: say what to do here instead
+        if ($Message -eq (Get-SnapshotMessage 'SignInBrowser')) { $Message = Get-SnapshotMessage 'GuiSignInBrowser' }
+        Write-GuiLog $Message
+        $script:Gui.Ui.TxtStatus.Text = $Message
+        Update-GuiView
+    }
     $choose = { param($Message, $Tenants, $CurrentTenantId) Select-GuiTenant -Message $Message -Tenants $Tenants -CurrentTenantId $CurrentTenantId }
     $session = $null
     $failure = $null
@@ -106,6 +115,10 @@ function Connect-GuiSession {
         $ui.TxtAccount.Text = Get-SnapshotMessage 'GuiNotConnected'
         $ui.BtnSignIn.Visibility = [Windows.Visibility]::Visible
         $ui.ListSubscriptions.Items.Clear()
+        # The VMs of the previous account must not stay clickable
+        Clear-GuiVm
+        $ui.GridVms.ItemsSource = $null
+        $ui.TxtResultCount.Text = ''
         Set-GuiBusy -On $false -Text $message
         return
     }
@@ -146,6 +159,14 @@ function Invoke-GuiSearch {
     Set-GuiBusy -On $false
 }
 
+function Invoke-GuiSearchKey {
+    # Key pressed in the search box: Enter searches. Returns $true when the key was used.
+    param([Windows.Input.Key]$Key)
+    if ($Key -ne [Windows.Input.Key]::Enter) { return $false }
+    Invoke-GuiSafe { Invoke-GuiSearch }
+    return $true
+}
+
 function Clear-GuiVm {
     $ui = $script:Gui.Ui
     $script:Gui.Row = $null
@@ -153,6 +174,7 @@ function Clear-GuiVm {
     $script:Gui.Fields = @()
     $script:Gui.Boxes = @{}
     $script:Gui.Removed = @()
+    $script:Gui.Cleared = @()
     $ui.TxtVmTitle.Text = Get-SnapshotMessage 'GuiNoVm'
     $ui.TxtVmInfo.Text = ''
     $ui.ListDisks.Items.Clear()
@@ -168,6 +190,7 @@ function Select-GuiVm {
     #>
     param([Parameter(Mandatory = $true)]$Row)
 
+    if (-not $script:Gui.Session) { $script:Gui.Ui.TxtStatus.Text = Get-SnapshotMessage 'GuiSignInFirst'; return }
     $vm = $Row.Source
     Set-GuiBusy -On $true -Text (Get-SnapshotMessage 'GuiLoadingVm' $vm.Name)
     Clear-GuiVm
@@ -196,7 +219,12 @@ function New-GuiPlan {
         Vm = $script:Gui.Row.Source; Config = $script:Gui.Config; Session = $script:Gui.Session; Date = $script:Gui.Date
         PromptValues = @{} + $script:Gui.Prompt; RemoveTag = @($script:Gui.Removed)
     }
-    New-SnapshotPlan @parameters
+    $plan = New-SnapshotPlan @parameters
+    # An input the user emptied writes no tag: neither its default nor a value kept for the session
+    foreach ($name in @($script:Gui.Cleared)) {
+        foreach ($key in @($plan.Tags.Keys | Where-Object { [string]$_ -ieq $name })) { $plan.Tags.Remove($key); $plan.Sources.Remove($key) }
+    }
+    $plan
 }
 
 function Show-GuiVm {
@@ -290,8 +318,17 @@ function Set-GuiTagValue {
     param($Field, [string]$Value)
     if ($Field.Kind -ne 'Input') { return }
     $Field.Value = $Value
-    if ([string]::IsNullOrWhiteSpace($Value)) { $script:Gui.Prompt.Remove($Field.Name) }
-    else { $script:Gui.Prompt[$Field.Name] = $Value.Trim() }
+    $others = @($script:Gui.Cleared | Where-Object { $_ -ine $Field.Name })
+    if ([string]::IsNullOrWhiteSpace($Value)) {
+        # Emptied: neither a default nor a value kept for the session may come back at creation
+        $script:Gui.Prompt.Remove($Field.Name)
+        Clear-SnapshotPromptCache -Name $Field.Name
+        $script:Gui.Cleared = @($others) + @($Field.Name)
+    }
+    else {
+        $script:Gui.Prompt[$Field.Name] = $Value.Trim()
+        $script:Gui.Cleared = $others
+    }
     Update-GuiReadiness
 }
 
@@ -327,7 +364,8 @@ function Start-GuiSnapshot {
     # Planned again with the final values and a fresh date: the names stay free and the dates right
     $script:Gui.Date = Get-Date
     $plan = New-GuiPlan
-    $ready = Test-SnapshotReady -Plan $plan -Fields @(Get-SnapshotTagField -Plan $plan -Config $script:Gui.Config -RemovedTag $script:Gui.Removed)
+    # Readiness follows the fields on screen: a required field left empty stays missing, even with a default
+    $ready = Test-SnapshotReady -Plan $plan -Fields @($script:Gui.Fields)
     if (-not $ready.CanCreate) { $null = Show-GuiMessage -Text $ready.Reason -Icon 'Warning'; return }
 
     $question = Get-SnapshotMessage 'GuiConfirmCreate' $plan.ToCreate $plan.Vm.Name
