@@ -16,7 +16,7 @@
     $window = [Windows.Markup.XamlReader]::Parse((Get-SnapshotXaml -Name 'MainWindow'))
     $ui = @{}
     foreach ($name in 'TxtAccount', 'BtnSignIn', 'BtnAccount', 'ListSubscriptions', 'TxtSearch', 'BtnSearch', 'TxtResultCount', 'GridVms',
-        'TxtVmTitle', 'TxtVmInfo', 'ListDisks', 'PanelTags', 'PanelTagRows', 'TxtHint', 'BtnCreate', 'GridResults', 'TxtLog', 'TxtStatus') {
+        'TxtVmTitle', 'TxtVmInfo', 'ListDisks', 'PanelTags', 'PanelTagRows', 'TxtHint', 'BtnCreate', 'TxtCreate', 'GridResults', 'TxtLog', 'TxtStatus') {
         $ui[$name] = $window.FindName($name)
     }
 
@@ -246,6 +246,8 @@ function Clear-GuiVm {
     $script:Gui.Removed = @()
     $script:Gui.Cleared = @()
     $ui.TxtVmTitle.Text = Get-SnapshotMessage 'GuiNoVm'
+    $ui.TxtCreate.Text = Get-SnapshotMessage 'GuiCreate'
+    $ui.BtnCreate.ToolTip = $null
     $ui.TxtVmInfo.Text = ''
     $ui.ListDisks.Items.Clear()
     $ui.PanelTagRows.Children.Clear()
@@ -305,7 +307,17 @@ function Show-GuiVm {
 
     $ui = $script:Gui.Ui
     $vm = $Row.Source
-    $ui.TxtVmTitle.Text = $vm.Name
+    # Title: the name, and the environment in its colour; the button names the VM it acts on
+    $ui.TxtVmTitle.Inlines.Clear()
+    $ui.TxtVmTitle.Inlines.Add((New-Object -TypeName Windows.Documents.Run -ArgumentList $vm.Name))
+    if ($Row.Environment) {
+        $environment = New-Object -TypeName Windows.Documents.Run -ArgumentList (' {0} {1}' -f [char]0x00B7, $Row.Environment)
+        if ($Row.EnvironmentColor) { $environment.Foreground = (New-Object -TypeName Windows.Media.BrushConverter).ConvertFromString([string]$Row.EnvironmentColor) }
+        $ui.TxtVmTitle.Inlines.Add($environment)
+    }
+    $create = Get-SnapshotMessage 'GuiCreateFor' $vm.Name
+    $ui.TxtCreate.Text = $create
+    $ui.BtnCreate.ToolTip = $create
     $lines = New-Object -TypeName 'System.Collections.Generic.List[string]'
     if ($Row.Environment) { $lines.Add(('{0} : {1}' -f (Get-SnapshotMessage 'BlockEnvironment'), $Row.Environment)) }
     $lines.Add(('{0} : {1} ({2})' -f (Get-SnapshotMessage 'BlockSubscription'), $vm.SubscriptionName, $vm.SubscriptionId))

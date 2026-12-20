@@ -442,6 +442,77 @@ Describe 'Show-SnapshotVM' {
             $shown.Value | Should -Be 'Production'
         }
 
+        It 'names the selected VM on the Create button, and goes back to the plain text without a VM' {
+            $state = Invoke-Gui {
+                $empty = [string]$script:Gui.Ui.TxtCreate.Text
+                Connect-GuiSession
+                $script:Gui.Ui.TxtSearch.Text = 'app'
+                Invoke-GuiSearch
+                Select-GuiVm -Row $script:Gui.Ui.GridVms.Items[0]
+                $named = [pscustomobject]@{ Text = [string]$script:Gui.Ui.TxtCreate.Text; Tip = [string]$script:Gui.Ui.BtnCreate.ToolTip }
+                Invoke-GuiSearch
+                [pscustomobject]@{ Empty = $empty; Named = $named; Cleared = [string]$script:Gui.Ui.TxtCreate.Text; ClearedTip = $script:Gui.Ui.BtnCreate.ToolTip }
+            }
+            $state.Empty | Should -BeExactly 'Create the snapshots'
+            $state.Named.Text | Should -BeExactly 'Create the snapshots of vm-app-prod-01'
+            $state.Named.Tip | Should -BeExactly 'Create the snapshots of vm-app-prod-01'
+            $state.Cleared | Should -BeExactly 'Create the snapshots'
+            $state.ClearedTip | Should -BeNullOrEmpty
+        }
+
+        It 'never widens the window for a long VM name: the button wraps at a fixed width and never cuts the name' {
+            $button = Invoke-Gui {
+                $text = $script:Gui.Ui.TxtCreate
+                $text.Text = 'Create the snapshots of vm-application-commerce-production-canadacentral-frontend-web-01'
+                $text.Measure((New-Object -TypeName Windows.Size -ArgumentList ([double]::PositiveInfinity), ([double]::PositiveInfinity)))
+                [pscustomobject]@{ MaxWidth = $text.MaxWidth; Width = $text.DesiredSize.Width; Wrapping = [string]$text.TextWrapping; Trimming = [string]$text.TextTrimming }
+            }
+            $button.MaxWidth | Should -Be 460
+            $button.Width | Should -BeLessOrEqual 460
+            $button.Wrapping | Should -Be 'Wrap'
+            $button.Trimming | Should -Be 'None'
+        }
+
+        It 'keeps the selected row marked in light blue, bold, with a bar on the left, even when the grid loses the focus' {
+            $style = Invoke-Gui {
+                $grid = $script:Gui.Ui.GridVms
+                $row = @(@($grid.RowStyle.Triggers) | Where-Object { $_.Property.Name -eq 'IsSelected' -and [string]$_.Value -eq 'True' })[0]
+                $cell = @(@($grid.CellStyle.Triggers) | Where-Object { $_.Property.Name -eq 'IsSelected' -and [string]$_.Value -eq 'True' })[0]
+                $value = { param($trigger, $name) @($trigger.Setters | Where-Object { $_.Property.Name -eq $name })[0].Value }
+                [pscustomobject]@{
+                    RowBackground = [string](& $value $row 'Background'); RowWeight = [string](& $value $row 'FontWeight')
+                    RowBar = [string](& $value $row 'BorderBrush'); RowThickness = [string](& $value $row 'BorderThickness')
+                    CellBackground = [string](& $value $cell 'Background'); CellForeground = [string](& $value $cell 'Foreground')
+                    CellBorder = [string](& $value $cell 'BorderBrush')
+                }
+            }
+            # The cell no longer paints the system selection (blue when focused, pale grey otherwise): the row colour always shows
+            $style.RowBackground | Should -Be '#FFCCE4F7'
+            $style.RowWeight | Should -Be 'SemiBold'
+            $style.RowBar | Should -Be '#FF0078D4'
+            $style.RowThickness | Should -Be '4,0,0,0'
+            $style.CellBackground | Should -Be '#00FFFFFF'
+            $style.CellBorder | Should -Be '#00FFFFFF'
+            $style.CellForeground | Should -Be '#FF000000'
+        }
+
+        It 'shows the environment in its colour next to the VM name in the title of the details' {
+            $title = Invoke-Gui {
+                Connect-GuiSession
+                $script:Gui.Ui.TxtSearch.Text = 'app'
+                Invoke-GuiSearch
+                Select-GuiVm -Row $script:Gui.Ui.GridVms.Items[0]
+                $row = $script:Gui.Row
+                $row.Environment = 'Production'
+                $row.EnvironmentColor = '#C00000'
+                Show-GuiVm -Row $row -Plan $script:Gui.Plan
+                $runs = @($script:Gui.Ui.TxtVmTitle.Inlines)
+                [pscustomobject]@{ Text = ($runs | ForEach-Object { $_.Text }) -join ''; Color = [string]$runs[-1].Foreground }
+            }
+            $title.Text | Should -BeExactly ('vm-app-prod-01 {0} Production' -f [char]0x00B7)
+            $title.Color | Should -Be '#FFC00000'
+        }
+
         It 'keeps the environment readable on the selected row' {
             $setter = Invoke-Gui {
                 $style = (Get-GuiEnvironmentColumn).ElementStyle

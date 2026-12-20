@@ -133,6 +133,7 @@
     GuiColValue             = "Value"
     GuiColOrigin            = "Origin"
     GuiCreate               = "Create the snapshots"
+    GuiCreateFor            = "Create the snapshots of {0}"
     GuiResults              = "Results"
     GuiColStatus            = "Status"
     GuiColDisk              = "Disk"

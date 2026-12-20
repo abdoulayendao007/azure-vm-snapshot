@@ -34,7 +34,7 @@ Describe 'Get-SnapshotXaml' {
 
     It 'translates the texts' {
         (Get-TestXaml -Name 'MainWindow' -Language 'fr') | Should -Match 'Title="SnapshotVM : snapshots de VM Azure"'
-        (Get-TestXaml -Name 'MainWindow' -Language 'en') | Should -Match 'Content="Create the snapshots"'
+        (Get-TestXaml -Name 'MainWindow' -Language 'en') | Should -Match 'Text="Create the snapshots"'
     }
 
     It 'has every token of <File> in both message files' -TestCases @(@{ File = 'MainWindow.xaml' }, @{ File = 'TenantDialog.xaml' }) {

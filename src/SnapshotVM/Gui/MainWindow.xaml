@@ -77,6 +77,32 @@
     <!-- VMs found -->
     <DataGrid Grid.Row="2" x:Name="GridVms" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
               HeadersVisibility="Column" GridLinesVisibility="Horizontal" Margin="0,0,0,8" Background="White">
+      <!-- The selected row stays marked when the focus moves to the tags: the cells no longer paint the system selection -->
+      <DataGrid.RowStyle>
+        <Style TargetType="DataGridRow">
+          <Setter Property="BorderThickness" Value="4,0,0,0"/>
+          <Setter Property="BorderBrush" Value="Transparent"/>
+          <Style.Triggers>
+            <Trigger Property="IsSelected" Value="True">
+              <Setter Property="Background" Value="#CCE4F7"/>
+              <Setter Property="FontWeight" Value="SemiBold"/>
+              <Setter Property="BorderBrush" Value="#0078D4"/>
+              <Setter Property="BorderThickness" Value="4,0,0,0"/>
+            </Trigger>
+          </Style.Triggers>
+        </Style>
+      </DataGrid.RowStyle>
+      <DataGrid.CellStyle>
+        <Style TargetType="DataGridCell">
+          <Style.Triggers>
+            <Trigger Property="IsSelected" Value="True">
+              <Setter Property="Background" Value="Transparent"/>
+              <Setter Property="BorderBrush" Value="Transparent"/>
+              <Setter Property="Foreground" Value="Black"/>
+            </Trigger>
+          </Style.Triggers>
+        </Style>
+      </DataGrid.CellStyle>
       <DataGrid.Columns>
         <DataGridTextColumn Header="{{GuiColName}}" Binding="{Binding Name}" Width="2*" ElementStyle="{StaticResource Cell}"/>
         <DataGridTextColumn Header="{{GuiColEnvironment}}" Binding="{Binding Environment}" Width="110">
@@ -154,7 +180,9 @@
         <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
       <TextBlock Grid.Column="0" x:Name="TxtHint" Foreground="#B00020" VerticalAlignment="Center" TextWrapping="Wrap"/>
-      <Button Grid.Column="1" x:Name="BtnCreate" Content="{{GuiCreate}}" IsEnabled="False" FontWeight="SemiBold" Padding="16,6"/>
+      <Button Grid.Column="1" x:Name="BtnCreate" IsEnabled="False" FontWeight="SemiBold" Padding="16,6">
+        <TextBlock x:Name="TxtCreate" Text="{{GuiCreate}}" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="460"/>
+      </Button>
     </Grid>
 
     <!-- Results and log -->
