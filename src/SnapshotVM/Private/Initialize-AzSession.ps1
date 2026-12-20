@@ -184,8 +184,9 @@ function Connect-AzSession {
     if ($TenantId) { $parameters.Tenant = $TenantId }
     if ($UseDeviceCode) {
         $parameters.UseDeviceAuthentication = $true
-        # Az shows the code as a warning: it must stay visible
+        # The code must stay visible: Az.Accounts shows it as a warning, and as information since 2.16.0
         $parameters.WarningAction = 'Continue'
+        $parameters.InformationAction = 'Continue'
     }
     try { $null = Connect-AzAccount @parameters -WhatIf:$false -Confirm:$false }
     catch {
@@ -217,8 +218,8 @@ function Get-TenantLabel {
 
 function Disable-AzLoginPrompt {
     # For this PowerShell process only: sign-in in the browser instead of the WAM window, which can
-    # spin forever, and no subscription menu in the console after sign-in. Older Az.Accounts versions
-    # may not know a setting: each one is tried on its own and a refusal never blocks the sign-in.
+    # spin forever, and no subscription menu in the console after sign-in. Both settings exist since
+    # Az.Accounts 3.0.0 (the minimum version); each one is still tried on its own, and a refusal never blocks the sign-in.
     try { $null = Update-AzConfig -EnableLoginByWam $false -Scope Process -WhatIf:$false -Confirm:$false -ErrorAction Stop -WarningAction SilentlyContinue }
     catch { Write-Verbose $_.Exception.Message }
     try { $null = Update-AzConfig -LoginExperienceV2 Off -Scope Process -WhatIf:$false -Confirm:$false -ErrorAction Stop -WarningAction SilentlyContinue }
