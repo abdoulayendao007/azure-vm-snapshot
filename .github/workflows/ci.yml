@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: PSScriptAnalyzer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install PSScriptAnalyzer
+        shell: pwsh
+        run: ./tools/Install-CIDependencies.ps1 -PSScriptAnalyzer
+
+      - name: Analyze the module and the tools
+        shell: pwsh
+        run: ./tools/Invoke-Analyzer.ps1
+
+  test:
+    # latest: the newest Az modules. minimum: exactly the minimum versions of the manifest,
+    # which proves them (tests/AzContract.Tests.ps1 checks every cmdlet, parameter and property used).
+    name: Pester (${{ matrix.shell == 'powershell' && 'Windows PowerShell 5.1' || 'PowerShell 7' }}, Az ${{ matrix.az }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+        az: [latest, minimum]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Pester and Az
+        run: ./tools/Install-CIDependencies.ps1 -Pester -Az ${{ matrix.az }}
+
+      - name: Run the tests (a skipped test fails the run)
+        run: |
+          $parameters = @{ ResultPath = Join-Path $env:RUNNER_TEMP 'pester-results.xml' }
+          if ('${{ matrix.az }}' -eq 'minimum') { $parameters.RequireMinimumAz = $true }
+          ./tools/Invoke-Tests.ps1 @parameters
+
+      - name: Keep the test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pester-${{ matrix.shell }}-az-${{ matrix.az }}
+          path: ${{ runner.temp }}/pester-results.xml
+          if-no-files-found: ignore
