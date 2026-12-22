@@ -262,6 +262,39 @@ Describe 'Show-SnapshotVM' {
             Should -Invoke Show-GuiMessage -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $YesNo }
         }
 
+        It 'wires the real Enter key and the real closing of the window' {
+            Mock -CommandName Show-GuiMessage -ModuleName SnapshotVM -MockWith { $false }
+            $state = Invoke-Gui {
+                Connect-GuiSession
+                $script:Gui.Ui.TxtSearch.Text = 'app'
+                # A key event needs a source: a small window handle, never shown
+                $source = New-Object -TypeName Windows.Interop.HwndSource -ArgumentList (New-Object -TypeName Windows.Interop.HwndSourceParameters -ArgumentList 'test')
+                try {
+                    $handled = foreach ($key in [Windows.Input.Key]::A, [Windows.Input.Key]::Enter) {
+                        $press = New-Object -TypeName Windows.Input.KeyEventArgs -ArgumentList ([Windows.Input.Keyboard]::PrimaryDevice), $source, 0, $key
+                        $press.RoutedEvent = [Windows.Input.Keyboard]::KeyDownEvent
+                        $script:Gui.Ui.TxtSearch.RaiseEvent($press)
+                        $press.Handled
+                    }
+                }
+                finally { $source.Dispose() }
+
+                $script:TestClosed = 0
+                $script:Gui.Window.Add_Closed({ $script:TestClosed++ })
+                $script:Gui.Launched = @([pscustomobject]@{ Job = [pscustomobject]@{ State = 'Running' } })
+                $script:Gui.Window.Close()
+                $closedWhileRunning = $script:TestClosed
+                $script:Gui.Launched = @()
+                $script:Gui.Window.Close()
+                [pscustomobject]@{ Letter = $handled[0]; Enter = $handled[1]; Count = $script:Gui.Ui.GridVms.Items.Count; ClosedWhileRunning = $closedWhileRunning; ClosedAfter = $script:TestClosed }
+            }
+            $state.Letter | Should -BeFalse
+            $state.Enter | Should -BeTrue
+            $state.Count | Should -Be 1
+            $state.ClosedWhileRunning | Should -Be 0
+            $state.ClosedAfter | Should -Be 1
+        }
+
         It 'restores the original Az context when the window closes' {
             # Invoke-Gui closes the window at the end: the Closed event restores the context
             $null = Invoke-Gui {

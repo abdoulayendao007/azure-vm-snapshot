@@ -40,6 +40,7 @@
 .NOTES
     Exit code: 0 when clean, 1 on a match or a configuration error.
 #>
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Progress shown to the person or the CI log.')]
 [CmdletBinding()]
 param(
     [string]$RepositoryPath,
@@ -53,6 +54,7 @@ $ErrorActionPreference = 'Stop'
 
 function Invoke-GitBytes {
     # Runs git and returns its raw standard output, so that UTF-8 content is never decoded with the console code page
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns bytes.')]
     param([string[]]$Arguments)
 
     $quoted = foreach ($argument in (@('-C', $RepositoryPath, '-c', 'core.quotepath=false') + $Arguments)) {

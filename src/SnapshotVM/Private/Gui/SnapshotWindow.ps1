@@ -6,6 +6,7 @@
         The event handlers only call the functions below, inside Invoke-GuiSafe: every error is shown
         and the window stays usable. The state shared between handlers lives in $script:Gui.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Changes only the state of the module or the window in memory, nothing in Azure.')]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][hashtable]$Config,
@@ -32,7 +33,7 @@
     $ui.BtnAccount.Add_Click({ Invoke-GuiSafe { Connect-GuiSession -Reconnect } })
     $ui.BtnSearch.Add_Click({ Invoke-GuiSafe { Invoke-GuiSearch } })
     # Enter searches only from the search box: in a tag field it must not reload the list and lose the VM
-    $ui.TxtSearch.Add_KeyDown({ param($sender, $eventArgs) if (Invoke-GuiSearchKey -Key $eventArgs.Key) { $eventArgs.Handled = $true } })
+    $ui.TxtSearch.Add_KeyDown({ if (Invoke-GuiSearchKey -Key $args[1].Key) { $args[1].Handled = $true } })
     $ui.TxtSearch.Add_TextChanged({ Update-GuiSearchState })
     $ui.BtnSearch.IsEnabled = $false
     $ui.GridVms.Add_SelectionChanged({
@@ -40,7 +41,7 @@
             if ($row -and -not $script:Gui.Busy) { Invoke-GuiSafe { Select-GuiVm -Row $script:Gui.Ui.GridVms.SelectedItem } }
         })
     $ui.BtnCreate.Add_Click({ Invoke-GuiSafe { Start-GuiSnapshot } })
-    $window.Add_Closing({ param($sender, $eventArgs) if (-not (Test-GuiCanClose)) { $eventArgs.Cancel = $true } })
+    $window.Add_Closing({ if (-not (Test-GuiCanClose)) { $args[1].Cancel = $true } })
     $window.Add_Closed({
             if ($script:Gui.Timer) { $script:Gui.Timer.Stop() }
             Restore-GuiContext
@@ -56,11 +57,14 @@ function Write-GuiLog {
 }
 
 function Update-GuiView {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Changes only the state of the module or the window in memory, nothing in Azure.')]
+    param()
     # Lets the window draw itself before a blocking Azure call
     $script:Gui.Window.Dispatcher.Invoke([Action] {}, [Windows.Threading.DispatcherPriority]::Background)
 }
 
 function Set-GuiBusy {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Changes only the state of the module or the window in memory, nothing in Azure.')]
     param([bool]$On, [string]$Text)
 
     $ui = $script:Gui.Ui
@@ -132,6 +136,8 @@ function Invoke-GuiSafe {
 }
 
 function Update-GuiSearchState {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Changes only the state of the module or the window in memory, nothing in Azure.')]
+    param()
     # Search is enabled only for a text that follows the rule; a discreet hint replaces an error box,
     # and the result of the previous search goes as soon as the text changes
     $ui = $script:Gui.Ui
@@ -290,6 +296,8 @@ function Select-GuiVm {
 }
 
 function New-GuiPlan {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Only builds an object in memory.')]
+    param()
     $parameters = @{
         Vm = $script:Gui.Row.Source; Config = $script:Gui.Config; Session = $script:Gui.Session; Date = $script:Gui.Date
         PromptValues = @{} + $script:Gui.Prompt; RemoveTag = @($script:Gui.Removed)
@@ -344,6 +352,8 @@ function Show-GuiTagRows {
     .SYNOPSIS
         One row per tag field: Keep box, name, value, origin. Built once per VM, so that typing keeps the focus.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Private function that handles the whole set at once.')]
+    param()
     $panel = $script:Gui.Ui.PanelTagRows
     $panel.Children.Clear()
     $script:Gui.Boxes = @{}
@@ -392,6 +402,7 @@ function Show-GuiTagRows {
 }
 
 function Set-GuiTagKept {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Changes only the state of the module or the window in memory, nothing in Azure.')]
     param($Field, [bool]$Keep)
     $Field.Keep = $Keep
     $others = @($script:Gui.Removed | Where-Object { $_ -ine $Field.Name })
@@ -400,6 +411,7 @@ function Set-GuiTagKept {
 }
 
 function Set-GuiTagValue {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Changes only the state of the module or the window in memory, nothing in Azure.')]
     param($Field, [string]$Value)
     if ($Field.Kind -ne 'Input') { return }
     $Field.Value = $Value
@@ -422,6 +434,8 @@ function Update-GuiReadiness {
     .SYNOPSIS
         Required inputs left empty in red, the reason shown, and Create enabled only when everything is ready.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Changes only the state of the module or the window in memory, nothing in Azure.')]
+    param()
     $ui = $script:Gui.Ui
     if (-not $script:Gui.Plan) {
         $ui.TxtHint.Text = ''
@@ -444,6 +458,8 @@ function Start-GuiSnapshot {
     .SYNOPSIS
         Confirms (No by default), then launches one job per disk; a timer collects them without freezing the window.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Asks a Yes/No question before it creates anything.')]
+    param()
     if ($script:Gui.Busy -or -not $script:Gui.Row) { return }
 
     # Planned again with the final values and a fresh date: the names stay free and the dates right.
@@ -553,6 +569,7 @@ function Set-GuiWindowSize {
         At 150 % scaling, a 1080p screen leaves about 1280 x 690 units: a fixed 1100 x 900 window went
         off the screen. Only the opening size is limited: the window can still be resized and maximized.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Changes only the state of the module or the window in memory, nothing in Azure.')]
     param(
         [Parameter(Mandatory = $true)][Windows.Window]$Window,
         [Parameter(Mandatory = $true)][Windows.Rect]$WorkArea

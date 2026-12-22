@@ -5,6 +5,7 @@
     .PARAMETER Language
         auto (Windows display language: French if French, English otherwise), fr or en.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Changes only the state of the module or the window in memory, nothing in Azure.')]
     [CmdletBinding()]
     param(
         [string]$Language = 'auto'

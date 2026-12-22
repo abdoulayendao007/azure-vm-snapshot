@@ -65,6 +65,7 @@ function Get-ManagedDiskRecord {
 }
 
 function New-SkippedDiskRecord {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Only builds an object in memory.')]
     param([string]$Role, $Lun, [string]$Name, [string]$Reason)
 
     [pscustomobject]@{

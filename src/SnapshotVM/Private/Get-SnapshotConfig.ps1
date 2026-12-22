@@ -219,6 +219,7 @@ function Test-SnapshotConfig {
 
 function Test-SnapshotTagRules {
     # Validates Tags.Rules against the rule model and the Azure tag limits
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Private function that handles the whole set at once.')]
     param([object[]]$Rules)
 
     $errors = New-Object -TypeName 'System.Collections.Generic.List[string]'
