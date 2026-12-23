@@ -248,6 +248,35 @@ Describe 'Show-SnapshotVM' {
             Should -Invoke Show-GuiMessage -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Icon -eq 'Information' -and $Text -like '*3*' }
         }
 
+        It 'still tells how many snapshots were created when the report cannot be written' {
+            $blocked = Join-Path -Path $TestDrive -ChildPath 'blocked-report'
+            [IO.File]::WriteAllText($blocked, 'x')
+            Mock -CommandName Get-DocumentsFolder -ModuleName SnapshotVM -MockWith { $blocked }.GetNewClosure()
+            $state = Invoke-Gui {
+                Connect-GuiSession
+                $script:Gui.Ui.TxtSearch.Text = 'app'
+                Invoke-GuiSearch
+                Select-GuiVm -Row $script:Gui.Ui.GridVms.Items[0]
+                Start-GuiSnapshot
+                Invoke-GuiSafe { Complete-GuiSnapshot }
+                [pscustomobject]@{ Log = $script:Gui.Ui.TxtLog.Text; Busy = $script:Gui.Busy }
+            }
+            $state.Busy | Should -BeFalse
+            $state.Log | Should -BeLike '*The report could not be written*'
+            Should -Invoke Show-GuiMessage -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Icon -eq 'Warning' -and $Text -like 'The 3 snapshot(s)*were created*The report could not be written*' }
+        }
+
+        It 'warns that the results and the report are lost when closing during a creation, in <Language>' -TestCases @(
+            @{ Language = 'en'; Expected = '*no result*no report*' }
+            @{ Language = 'fr'; Expected = '*aucun r?sultat*aucun rapport*' }
+        ) {
+            InModuleScope SnapshotVM -Parameters @{ Language = $Language } {
+                param($Language)
+                Set-SnapshotLanguage -Language $Language
+                Get-SnapshotMessage 'GuiCloseWhileRunning'
+            } | Should -BeLike $Expected
+        }
+
         It 'asks before closing while snapshots are being created, No keeping the window' {
             Mock -CommandName Show-GuiMessage -ModuleName SnapshotVM -MockWith { $false }
             $state = Invoke-Gui {

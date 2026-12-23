@@ -524,9 +524,17 @@ function Complete-GuiSnapshot {
     }
 
     $report = $null
+    $reportError = $null
     if ($script:Gui.Config.Report.Enabled -and $results.Count -gt 0) {
-        $report = Export-SnapshotReport -Results $script:Gui.Results -VmName $plan.Vm.Name -Config $script:Gui.Config -Date $script:Gui.Date
-        Write-GuiLog (Get-SnapshotMessage 'ReportWritten' $report)
+        # The snapshots exist by now: a report that cannot be written must not hide the results
+        try {
+            $report = Export-SnapshotReport -Results $script:Gui.Results -VmName $plan.Vm.Name -Config $script:Gui.Config -Date $script:Gui.Date
+            Write-GuiLog (Get-SnapshotMessage 'ReportWritten' $report)
+        }
+        catch {
+            $reportError = Get-SnapshotMessage 'ReportFailed' $_.Exception.Message
+            Write-GuiLog $reportError
+        }
     }
     # The names of this run are now taken: the disks on screen show those of the next run
     try {
@@ -542,7 +550,8 @@ function Complete-GuiSnapshot {
     $failed = @($script:Gui.Results | Where-Object { $_.Status -eq 'Failed' }).Count
     $text = if ($failed -gt 0) { Get-SnapshotMessage 'GuiDoneFailed' $ok $failed } else { Get-SnapshotMessage 'GuiDoneOk' $ok $plan.Vm.Name }
     if ($report) { $text = '{0}{1}{1}{2}' -f $text, [Environment]::NewLine, (Get-SnapshotMessage 'ReportWritten' $report) }
-    $null = Show-GuiMessage -Text $text -Icon $(if ($failed -gt 0) { 'Warning' } else { 'Information' })
+    if ($reportError) { $text = '{0}{1}{1}{2}' -f $text, [Environment]::NewLine, $reportError }
+    $null = Show-GuiMessage -Text $text -Icon $(if ($failed -gt 0 -or $reportError) { 'Warning' } else { 'Information' })
 }
 
 function Test-GuiCanClose {

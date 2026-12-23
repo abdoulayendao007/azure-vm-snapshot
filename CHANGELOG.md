@@ -4,6 +4,16 @@ All notable changes to SnapshotVM are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.1] - Unreleased
+
+### Fixed
+
+- A report that cannot be written (folder not allowed, disk full) no longer hides the
+  results: a warning says why, and the results are still shown and returned.
+- A disk refused at the `-Confirm` prompt is listed as `Skipped` in the results and in
+  the report, instead of disappearing.
+- Closing the window during a creation now warns that the results and the report are lost.
+
 ## [1.0.0] - 2026-12-23
 
 First public release.

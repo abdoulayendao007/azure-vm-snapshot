@@ -232,6 +232,15 @@ Describe 'Invoke-SnapshotVM' {
         @(Import-Csv -Path $files[0].FullName).Count | Should -Be 4
     }
 
+    It 'still returns the results, with a warning, when the report cannot be written' {
+        # The folder of the report is a file: the real Export-SnapshotReport fails
+        $blocked = Join-Path -Path $TestDrive -ChildPath 'blocked-report'
+        [IO.File]::WriteAllText($blocked, 'x')
+        $results = @(Invoke-SnapshotVM -VmName 'vm-app-prod-01' -ReportPath $blocked -WarningVariable warnings -WarningAction SilentlyContinue)
+        @($results | Where-Object { $_.Status -eq 'OK' }).Count | Should -Be 3
+        @($warnings | Where-Object { "$_" -like 'The report could not be written*' }).Count | Should -Be 1
+    }
+
     It 'fails before any creation when the snapshot would have more than 50 tags' {
         Mock -CommandName Search-AzGraph -ModuleName SnapshotVM -MockWith { New-ManyTagsRow }
         { Invoke-SnapshotVM -VmName 'vm-app-prod-01' -NoReport } | Should -Throw -ExpectedMessage '*52 tags*50*ExcludeVmTags*'

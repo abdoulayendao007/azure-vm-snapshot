@@ -33,7 +33,11 @@
         if ($item.Error) { $line.Status = 'Failed'; $line.Message = [string]$item.Error; $results.Add($line); continue }
         if ($ShouldProcess) {
             $target = '{0} ({1})' -f $item.Name, $Plan.TargetGroup
-            if (-not (& $ShouldProcess $target (Get-SnapshotMessage 'ActionCreate' $disk.Name))) { continue }
+            if (-not (& $ShouldProcess $target (Get-SnapshotMessage 'ActionCreate' $disk.Name))) {
+                $line.Message = Get-SnapshotMessage 'DiskRefused'
+                $results.Add($line)
+                continue
+            }
         }
         try {
             $job = New-VmDiskSnapshot -Disk $disk -Name $item.Name -Tags $Plan.Tags -ResourceGroupName $Plan.TargetGroup -Config $Config
