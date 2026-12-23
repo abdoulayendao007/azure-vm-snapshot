@@ -24,8 +24,8 @@
     }
 
     function Invoke-Checker {
-        param([string]$Root, [switch]$AllCommits)
-        $hits = & $script:Checker -RepositoryPath $Root -AllCommits:$AllCommits -PassThru 6>$null
+        param([string]$Root, [switch]$AllCommits, [switch]$AllHistory)
+        $hits = & $script:Checker -RepositoryPath $Root -AllCommits:$AllCommits -AllHistory:$AllHistory -PassThru 6>$null
         [pscustomobject]@{ ExitCode = $LASTEXITCODE; Hits = @($hits) }
     }
 }
@@ -137,6 +137,29 @@ Describe 'Test-NoForbiddenTerms' {
         $result.ExitCode | Should -Be 1
         $result.Hits[0].Path | Should -BeExactly 'd.md'
         $result.Hits[0].Commit | Should -Not -Be 'INDEX'
+    }
+
+    It 'AllHistory finds a term removed on main, in a tag or in a remote branch, and leaves out a local branch' {
+        $root = New-TestRepo
+        New-Utf8BomFile -Path (Join-Path $root 'old.md') -Content 'secretcorp'
+        Invoke-TestGit $root add -A
+        Invoke-TestGit $root commit -q -m add
+        Invoke-TestGit $root rm -q old.md
+        Invoke-TestGit $root commit -q -m remove
+        foreach ($name in 'tagged', 'remote', 'local') {
+            Invoke-TestGit $root checkout -q -b $name main
+            New-Utf8BomFile -Path (Join-Path $root "$name.md") -Content "secretcorp $name"
+            Invoke-TestGit $root add -A
+            Invoke-TestGit $root commit -q -m $name
+        }
+        Invoke-TestGit $root tag v1 tagged
+        Invoke-TestGit $root update-ref refs/remotes/origin/remote remote
+        Invoke-TestGit $root checkout -q -b dev main
+
+        (Invoke-Checker $root -AllCommits).ExitCode | Should -Be 0
+        $result = Invoke-Checker $root -AllHistory
+        $result.ExitCode | Should -Be 1
+        @($result.Hits.Path | Sort-Object) | Should -Be @('old.md', 'remote.md', 'tagged.md')
     }
 
     It 'AllCommits checks the commit messages and the author and committer fields' {
