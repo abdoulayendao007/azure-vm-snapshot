@@ -4,10 +4,15 @@ All notable changes to SnapshotVM are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the version numbers follow [Semantic Versioning](https://semver.org/).
 
-## [1.0.1] - Unreleased
+## [1.0.1] - 2026-12-23
 
 ### Fixed
 
+- Closing the sign-in page of the browser without signing in no longer freezes the window
+  or blocks the console: the sign-in runs in the background and stops after 2 minutes
+  without an answer. The window has a button to cancel it, the console stops with Ctrl+C.
+- A sign-in that is cancelled, refused or left without an answer keeps the previous
+  account, its subscriptions and the selected VM, and says why.
 - A report that cannot be written (folder not allowed, disk full) no longer hides the
   results: a warning says why, and the results are still shown and returned.
 - A disk refused at the `-Confirm` prompt is listed as `Skipped` in the results and in
