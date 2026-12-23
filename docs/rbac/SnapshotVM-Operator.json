@@ -1,0 +1,21 @@
+{
+  "Name": "SnapshotVM Operator",
+  "IsCustom": true,
+  "Description": "Find Azure VMs, read their managed disks and create snapshots of them with SnapshotVM. Cannot delete snapshots, change disks or touch VMs.",
+  "Actions": [
+    "Microsoft.Resources/subscriptions/read",
+    "Microsoft.ResourceGraph/resources/read",
+    "Microsoft.Compute/virtualMachines/read",
+    "Microsoft.Compute/disks/read",
+    "Microsoft.Compute/snapshots/read",
+    "Microsoft.Compute/snapshots/write",
+    "Microsoft.Compute/locations/operations/read",
+    "Microsoft.Compute/locations/diskOperations/read"
+  ],
+  "NotActions": [],
+  "DataActions": [],
+  "NotDataActions": [],
+  "AssignableScopes": [
+    "/subscriptions/00000000-0000-0000-0000-000000000000"
+  ]
+}

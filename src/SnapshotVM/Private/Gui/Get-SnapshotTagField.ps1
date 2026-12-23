@@ -51,6 +51,7 @@
 }
 
 function New-SnapshotTagField {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Only builds an object in memory.')]
     param($Name, $Value, [string]$Source, [string]$Kind, [bool]$Required, [bool]$Keep)
 
     $originKey = switch ($Source) {

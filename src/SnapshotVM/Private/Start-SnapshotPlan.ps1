@@ -10,6 +10,7 @@
     .OUTPUTS
         [pscustomobject] Launched (Job, Disk, SnapshotName) and Results (Skipped and Failed lines, same columns as Receive-SnapshotJob).
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Creates in Azure, but the caller has already asked: ShouldProcess in the console, a Yes/No question in the window.')]
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(

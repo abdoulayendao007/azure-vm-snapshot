@@ -11,6 +11,7 @@
     .OUTPUTS
         The job returned by New-AzSnapshot -AsJob.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Creates in Azure, but the caller has already asked: ShouldProcess in the console, a Yes/No question in the window.')]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][pscustomobject]$Disk,

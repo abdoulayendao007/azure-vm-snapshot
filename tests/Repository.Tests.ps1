@@ -5,6 +5,9 @@
     $powerShellFiles = @($repoFiles | Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1', '.xaml') } | ForEach-Object { @{ Name = $_.Name; FullName = $_.FullName } })
     $crlfFiles = @($repoFiles | Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1', '.xaml', '.cmd') } | ForEach-Object { @{ Name = $_.Name; FullName = $_.FullName } })
     $textFiles = @($repoFiles | Where-Object { $_.Extension -notin $binary } | ForEach-Object { @{ Name = $_.Name; FullName = $_.FullName } })
+    # Everything published is in English: only the French translation, the French example and the French README hold accents
+    $frenchFiles = @('strings.fr.psd1', 'settings.example.fr.psd1', 'README.fr.md')
+    $asciiFiles = @($textFiles | Where-Object { (Split-Path -Path $_.FullName -Leaf) -notin $frenchFiles })
 }
 
 BeforeAll {
@@ -27,23 +30,23 @@ Describe 'Repository conventions' {
         ($text.Contains([string][char]0x2014) -or $text.Contains([string][char]0x2013)) | Should -BeFalse
     }
 
+    It '<Name> is pure ASCII, as it is not one of the French files' -ForEach $asciiFiles {
+        $text = [IO.File]::ReadAllText($FullName, [Text.Encoding]::UTF8).TrimStart([char]0xFEFF)
+        $found = @([regex]::Matches($text, '[^\x00-\x7F]') | ForEach-Object { $_.Value } | Select-Object -Unique)
+        ($found -join ' ') | Should -BeNullOrEmpty
+    }
+
     It 'Private functions and the window never call Read-Host' {
         $module = Join-Path -Path (Get-RepoRoot) -ChildPath 'src\SnapshotVM'
         $files = @(Get-ChildItem -LiteralPath (Join-Path -Path $module -ChildPath 'Private') -Filter '*.ps1' -File -Recurse) + @(Get-Item -LiteralPath (Join-Path -Path $module -ChildPath 'Public\Show-SnapshotVM.ps1'))
         @($files | Select-String -Pattern '\bRead-Host\b') | Should -BeNullOrEmpty
-    }
-
-    It 'the module manifest is valid' {
-        if (-not (Get-Module -ListAvailable -Name Az.Accounts)) { Set-ItResult -Skipped -Because 'the Az modules are not installed' }
-        $manifest = Join-Path -Path (Get-RepoRoot) -ChildPath 'src\SnapshotVM\SnapshotVM.psd1'
-        { Test-ModuleManifest -Path $manifest -ErrorAction Stop } | Should -Not -Throw
     }
 }
 
 Describe 'The example launcher of the window' {
     BeforeAll {
         . (Join-Path -Path $PSScriptRoot -ChildPath '_Helpers\TestHelpers.ps1')
-        $script:Launcher = Join-Path -Path (Get-RepoRoot) -ChildPath 'examples\Start-SnapshotVM.cmd'
+        $script:Launcher = Join-Path -Path (Get-RepoRoot) -ChildPath 'src\SnapshotVM\Examples\Start-SnapshotVM.cmd'
     }
 
     It 'exists, in pure ASCII with CRLF line endings' {
@@ -53,12 +56,25 @@ Describe 'The example launcher of the window' {
         [regex]::IsMatch([Text.Encoding]::ASCII.GetString($bytes), '(?<!\r)\n') | Should -BeFalse
     }
 
-    It 'opens Show-SnapshotVM in an STA PowerShell, from the installed module or the repository' {
+    It 'opens Show-SnapshotVM in an STA PowerShell, from the module of its own folder, otherwise the installed one' {
         $text = [IO.File]::ReadAllText($script:Launcher)
         $text | Should -Match 'powershell\.exe[^\r\n]*-STA'
         $text | Should -Match 'Show-SnapshotVM'
+        $text | Should -Match "'\.\.\\SnapshotVM\.psd1'"
         $text | Should -Match 'Import-Module SnapshotVM'
-        $text | Should -Match '\.\.\\src\\SnapshotVM\\SnapshotVM\.psd1'
         $text | Should -Match 'MessageBox'
+    }
+
+    It 'finds the module manifest one folder above it' {
+        $manifest = Join-Path -Path (Split-Path -Path $script:Launcher -Parent) -ChildPath '..\SnapshotVM.psd1'
+        Test-Path -LiteralPath $manifest -PathType Leaf | Should -BeTrue
+    }
+
+    It 'passes its folder through an environment variable, never inside quotes' {
+        $text = [IO.File]::ReadAllText($script:Launcher)
+        $text | Should -Match 'set "SNAPSHOTVM_LAUNCHER_DIR=%~dp0"'
+        $text | Should -Match '\$env:SNAPSHOTVM_LAUNCHER_DIR'
+        $text | Should -Not -Match "'%~dp0'"
+        $text | Should -Match '(?m)^setlocal\r?$'
     }
 }

@@ -24,8 +24,8 @@
     }
 
     function Invoke-Checker {
-        param([string]$Root, [switch]$AllCommits)
-        $hits = & $script:Checker -RepositoryPath $Root -AllCommits:$AllCommits -PassThru 6>$null
+        param([string]$Root, [switch]$AllCommits, [switch]$AllHistory)
+        $hits = & $script:Checker -RepositoryPath $Root -AllCommits:$AllCommits -AllHistory:$AllHistory -PassThru 6>$null
         [pscustomobject]@{ ExitCode = $LASTEXITCODE; Hits = @($hits) }
     }
 }
@@ -72,8 +72,11 @@ Describe 'Test-NoForbiddenTerms' {
     }
 
     It 'matches accented terms in UTF-8 files' {
-        $root = New-TestRepo -Words "réseau-privé`r`n"
-        New-Utf8BomFile -Path (Join-Path $root 'c.md') -Content "ligne`r`nle RÉSEAU-PRIVÉ ici`r`n"
+        # An accented term in the words file, found in upper case in the text; written with character codes so that this file stays ASCII
+        $term = 'na' + [char]0xEF + 've-caf' + [char]0xE9
+        $upper = 'NA' + [char]0xCF + 'VE-CAF' + [char]0xC9
+        $root = New-TestRepo -Words "$term`r`n"
+        New-Utf8BomFile -Path (Join-Path $root 'c.md') -Content "line`r`nthe $upper here`r`n"
         Invoke-TestGit $root add -A
         $result = Invoke-Checker $root
         $result.ExitCode | Should -Be 1
@@ -136,6 +139,29 @@ Describe 'Test-NoForbiddenTerms' {
         $result.Hits[0].Commit | Should -Not -Be 'INDEX'
     }
 
+    It 'AllHistory finds a term removed on main, in a tag or in a remote branch, and leaves out a local branch' {
+        $root = New-TestRepo
+        New-Utf8BomFile -Path (Join-Path $root 'old.md') -Content 'secretcorp'
+        Invoke-TestGit $root add -A
+        Invoke-TestGit $root commit -q -m add
+        Invoke-TestGit $root rm -q old.md
+        Invoke-TestGit $root commit -q -m remove
+        foreach ($name in 'tagged', 'remote', 'local') {
+            Invoke-TestGit $root checkout -q -b $name main
+            New-Utf8BomFile -Path (Join-Path $root "$name.md") -Content "secretcorp $name"
+            Invoke-TestGit $root add -A
+            Invoke-TestGit $root commit -q -m $name
+        }
+        Invoke-TestGit $root tag v1 tagged
+        Invoke-TestGit $root update-ref refs/remotes/origin/remote remote
+        Invoke-TestGit $root checkout -q -b dev main
+
+        (Invoke-Checker $root -AllCommits).ExitCode | Should -Be 0
+        $result = Invoke-Checker $root -AllHistory
+        $result.ExitCode | Should -Be 1
+        @($result.Hits.Path | Sort-Object) | Should -Be @('old.md', 'remote.md', 'tagged.md')
+    }
+
     It 'AllCommits checks the commit messages and the author and committer fields' {
         $root = New-TestRepo
         Invoke-TestGit $root checkout -q -b dev
@@ -154,9 +180,9 @@ Describe 'Test-NoForbiddenTerms' {
 
     It 'finds its repository by default when started with -File by <Exe>' -ForEach @(
         @{ Exe = 'powershell.exe' }
-        @{ Exe = "$env:LOCALAPPDATA\Microsoft\WindowsApps\pwsh.exe" }
+        @{ Exe = 'pwsh.exe' }
     ) {
-        if (-not (Test-Path -LiteralPath $Exe) -and -not (Get-Command -Name $Exe -ErrorAction SilentlyContinue)) { Set-ItResult -Skipped -Because "$Exe is not installed" }
+        if (-not (Get-Command -Name $Exe -ErrorAction SilentlyContinue)) { Set-ItResult -Skipped -Because "$Exe is not installed" }
         $root = New-TestRepo
         New-Item -ItemType Directory -Path (Join-Path $root 'tools') | Out-Null
         Copy-Item -LiteralPath $script:Checker -Destination (Join-Path $root 'tools\Test-NoForbiddenTerms.ps1')

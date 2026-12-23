@@ -333,7 +333,7 @@ Describe 'Initialize-AzSession' {
         Context 'with a device code' {
             It 'uses it only when asked, after a warning against code phishing, and lets Az show the code' {
                 $null = InModuleScope SnapshotVM -Parameters @{ Notify = $script:Notify } { param($Notify) Initialize-AzSession -Reconnect -UseDeviceCode -Notify $Notify }
-                Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $UseDeviceAuthentication -and $PSBoundParameters['WarningAction'] -ne 'SilentlyContinue' }
+                Should -Invoke Connect-AzAccount -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $UseDeviceAuthentication -and $PesterBoundParameters['WarningAction'] -eq 'Continue' -and $PesterBoundParameters['InformationAction'] -eq 'Continue' }
                 $global:SnapshotTestNotes[0] | Should -BeLike 'note: *ONLY*this console*blocked*'
                 $global:SnapshotTestNotes[0] | Should -Not -BeLike '*sign-in page will open*'
             }

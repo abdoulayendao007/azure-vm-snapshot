@@ -9,7 +9,9 @@
     Checks the paths and the content of the files tracked by git:
     - by default, the staged content (what the next commit will contain);
     - with -AllCommits, the content of every commit in BaseRef..HEAD as well, with the commit messages
-      and the author and committer fields, so that a term added then removed never reaches a public history.
+      and the author and committer fields, so that a term added then removed never reaches a public history;
+    - with -AllHistory, the same for every commit of HEAD, of the remote branches and of the tags, before the
+      repository becomes public. Local branches that are not pushed are left out.
     Untracked and ignored files are never read. Binary files are skipped.
     Matches are reported as <commit>:<path>:<line> (rule #N), never with the matched text.
 
@@ -22,6 +24,9 @@
 
 .PARAMETER AllCommits
     Also checks every commit in BaseRef..HEAD.
+
+.PARAMETER AllHistory
+    Also checks every commit of HEAD, of the remote branches and of the tags, since the first one.
 
 .PARAMETER BaseRef
     Start of the commit range for -AllCommits. Default: main.
@@ -37,14 +42,20 @@
     .\tools\Test-NoForbiddenTerms.ps1 -AllCommits
     Checks the staged files and every commit of the branch before a push.
 
+.EXAMPLE
+    .\tools\Test-NoForbiddenTerms.ps1 -AllHistory
+    Checks the whole history before the repository becomes public.
+
 .NOTES
     Exit code: 0 when clean, 1 on a match or a configuration error.
 #>
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Progress shown to the person or the CI log.')]
 [CmdletBinding()]
 param(
     [string]$RepositoryPath,
     [string]$WordsFile,
     [switch]$AllCommits,
+    [switch]$AllHistory,
     [string]$BaseRef = 'main',
     [switch]$PassThru
 )
@@ -53,6 +64,7 @@ $ErrorActionPreference = 'Stop'
 
 function Invoke-GitBytes {
     # Runs git and returns its raw standard output, so that UTF-8 content is never decoded with the console code page
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns bytes.')]
     param([string[]]$Arguments)
 
     $quoted = foreach ($argument in (@('-C', $RepositoryPath, '-c', 'core.quotepath=false') + $Arguments)) {
@@ -147,8 +159,10 @@ try {
         $targets.Add([pscustomobject]@{ Commit = 'INDEX'; Path = $path; Blob = ($meta -split ' ')[1] })
     }
 
-    if ($AllCommits) {
-        $commits = @((ConvertFrom-Utf8 -Bytes (Invoke-GitBytes -Arguments @('rev-list', "$BaseRef..HEAD"))) -split "`n" | Where-Object { $_ })
+    $commits = @()
+    if ($AllHistory -or $AllCommits) {
+        $range = if ($AllHistory) { @('rev-list', 'HEAD', '--remotes', '--tags') } else { @('rev-list', "$BaseRef..HEAD") }
+        $commits = @((ConvertFrom-Utf8 -Bytes (Invoke-GitBytes -Arguments $range)) -split "`n" | Where-Object { $_ })
         foreach ($commit in $commits) {
             # Tree entries: "<mode> <type> <blob>`t<path>"
             foreach ($entry in (Get-NulSeparated -Bytes (Invoke-GitBytes -Arguments @('ls-tree', '-r', '-z', $commit)))) {
@@ -160,7 +174,7 @@ try {
     }
 
     # Commit messages and author / committer fields are as public as the files
-    $metadataHits = @(if ($AllCommits) {
+    $metadataHits = @(if ($commits.Count -gt 0) {
             foreach ($commit in $commits) {
                 $lines = @((ConvertFrom-Utf8 -Bytes (Invoke-GitBytes -Arguments @('show', '-s', '--format=%an%n%ae%n%cn%n%ce%n%B', $commit))) -split "`n")
                 for ($index = 0; $index -lt $lines.Count; $index++) {
@@ -185,7 +199,7 @@ try {
         })
 
     foreach ($hit in $hits) { Write-Host ("{0}:{1}:{2} (rule #{3})" -f $hit.Commit, $hit.Path, $hit.Line, $hit.Rule) -ForegroundColor Red }
-    $scope = if ($AllCommits) { "staged files and commits $BaseRef..HEAD" } else { 'staged files' }
+    $scope = if ($AllHistory) { "staged files and the whole history, $($commits.Count) commit(s)" } elseif ($AllCommits) { "staged files and commits $BaseRef..HEAD" } else { 'staged files' }
     if ($hits.Count -gt 0) {
         Write-Host "Forbidden terms found: $($hits.Count) match(es) in $scope." -ForegroundColor Red
     }

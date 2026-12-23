@@ -12,6 +12,7 @@
         [pscustomobject] Vm, Disks, Items (Disk, Name, Error), Tags, Sources, FromVm, Missing, TargetGroup,
         Type (TypeFull, TypeIncremental or TypeMixed), Expiry and ToCreate.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Only builds an object in memory.')]
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(

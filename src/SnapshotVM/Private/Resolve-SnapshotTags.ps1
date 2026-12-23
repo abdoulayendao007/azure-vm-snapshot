@@ -24,6 +24,7 @@
         names in Tags copied from the VM and not set by a rule, which the user may remove) and Sources ([hashtable]: where
         each tag comes from: Vm, Fixed, Computed, Prompt, Default or Param).
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Private function that handles the whole set at once.')]
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(

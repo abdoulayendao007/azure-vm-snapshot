@@ -46,6 +46,11 @@
         Parameter mode: one result per disk (VmName, Subscription, ResourceGroup, Role, Lun, DiskName, SnapshotName, Status,
         Message, Timestamp, SnapshotId).
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Force', Justification = 'Used in the script blocks below.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'NoReport', Justification = 'Used in the script blocks below.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ReportPath', Justification = 'Used in the script blocks below.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ExcludeTag', Justification = 'Used in the script blocks below.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Tag', Justification = 'Used in the script blocks below.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Console display; the results go to the pipeline.')]
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
     [OutputType([pscustomobject])]
