@@ -15,6 +15,7 @@
 Describe 'Initialize-AzSession' {
     BeforeEach {
         $global:SnapshotTestConnected = $false
+        Use-DirectSignIn
         Mock -CommandName Get-AzSubscription -ModuleName SnapshotVM -MockWith {
             [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000001'; Name = 'sub-demo'; State = 'Enabled' }
             [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000002'; Name = 'sub-lab'; State = 'Enabled' }
@@ -328,6 +329,42 @@ Describe 'Initialize-AzSession' {
             Mock -CommandName Connect-AzAccount -ModuleName SnapshotVM -MockWith { }
             { InModuleScope SnapshotVM { Initialize-AzSession -Reconnect -TenantId '99999999-2222-3333-4444-555555555555' } } |
                 Should -Throw -ExpectedMessage '*99999999-2222-3333-4444-555555555555*did not succeed*00000000-0000-0000-0000-000000000009*'
+        }
+
+        Context 'without any answer from the browser' {
+            BeforeEach { Use-EndlessSignIn -TimeoutSeconds 1 }
+            AfterEach { InModuleScope SnapshotVM { $script:SignInTimeoutSeconds = 120 } }
+
+            It '-Reconnect gives up with a clear message and keeps the previous connection' {
+                { InModuleScope SnapshotVM { Initialize-AzSession -Reconnect } } | Should -Throw -ExpectedMessage 'No answer*1 second*previous connection is kept: user@example.invalid*'
+                Should -Invoke Set-AzContext -ModuleName SnapshotVM -Times 0
+            }
+
+            It 'gives up too when another account is chosen in the list of tenants' {
+                Mock -CommandName Get-AzSubscription -ModuleName SnapshotVM -MockWith { }
+                { InModuleScope SnapshotVM { Initialize-AzSession -Interactive -ChooseTenant { 'Account' } } } | Should -Throw -ExpectedMessage 'No answer*previous connection is kept*'
+            }
+
+            It 'says nothing about a previous connection when there was none' {
+                Mock -CommandName Get-AzContext -ModuleName SnapshotVM -MockWith { $null }
+                $failure = $null
+                try { InModuleScope SnapshotVM { Initialize-AzSession -Interactive } } catch { $failure = $_.Exception.Message }
+                $failure | Should -BeLike 'No answer*'
+                $failure | Should -Not -BeLike '*previous connection*'
+            }
+
+            It 'tells a cancelled sign-in from a refused one' {
+                InModuleScope SnapshotVM { $script:SignInTimeoutSeconds = 60 }
+                { InModuleScope SnapshotVM { Initialize-AzSession -Reconnect -OnWait { $true } } } | Should -Throw -ExpectedMessage 'Sign-in cancelled.*previous connection is kept*'
+            }
+        }
+
+        It 'comes back to the previous connection when the sign-in ended on another account and tenant' {
+            Mock -CommandName Connect-AzAccount -ModuleName SnapshotVM -MockWith { $global:SnapshotTestTenant = '22222222-2222-3333-4444-555555555555' }
+            Mock -CommandName Set-AzContext -ModuleName SnapshotVM -MockWith { $global:SnapshotTestTenant = $Context.Tenant.Id }
+            { InModuleScope SnapshotVM { Initialize-AzSession -Reconnect -TenantId '99999999-2222-3333-4444-555555555555' } } |
+                Should -Throw -ExpectedMessage '*did not succeed*22222222-2222-3333-4444-555555555555*previous connection is kept*'
+            Should -Invoke Set-AzContext -ModuleName SnapshotVM -Times 1 -Exactly -ParameterFilter { $Context.Tenant.Id -eq '00000000-0000-0000-0000-000000000009' -and $Scope -eq 'Process' }
         }
 
         Context 'with a device code' {

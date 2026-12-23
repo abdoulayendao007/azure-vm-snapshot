@@ -43,6 +43,11 @@ BeforeAll {
             foreach ($parameter in $entry.Parameters) {
                 if ($parameterNames -notcontains $parameter) { $missing.Add("$name -$parameter") }
             }
+            if ($name -eq 'Connect-AzAccount') {
+                # An abandoned sign-in is stopped: the cmdlet must handle it itself, or it would go on in the background
+                $stop = $command.ImplementingType.GetMethod('StopProcessing', [Reflection.BindingFlags]'Instance, NonPublic')
+                if (-not $stop -or $stop.DeclaringType -eq [System.Management.Automation.Cmdlet]) { $missing.Add("$name (cannot be stopped)") }
+            }
             if ($name -eq 'Search-AzGraph' -and $command.Parameters['First']) {
                 $range = @($command.Parameters['First'].Attributes | Where-Object { $_ -is [System.Management.Automation.ValidateRangeAttribute] }) | Select-Object -First 1
                 if ($range) { $firstRange = '{0}..{1}' -f $range.MinRange, $range.MaxRange }
@@ -111,7 +116,8 @@ Describe 'Contract with the real Az modules' {
         }
         $called = @([regex]::Matches(($code -join "`n"), '\b[A-Z][a-z]+-Az[A-Z][A-Za-z]+\b') | ForEach-Object { $_.Value } | Sort-Object -Unique)
         # Functions of the module itself whose names look like Az cmdlets
-        $own = @('Initialize-AzSession', 'Connect-AzSession', 'Switch-AzTenant', 'Disable-AzLoginPrompt')
+        $own = @('Initialize-AzSession', 'Connect-AzSession', 'Switch-AzTenant', 'Disable-AzLoginPrompt',
+            'Invoke-AzSessionSignIn', 'Restore-AzPreviousContext', 'Invoke-AzSignIn', 'Start-AzSignIn', 'Get-AzAccountsModulePath')
         @($called | Where-Object { $_ -notin $listed -and $_ -notin $own }) | Should -BeNullOrEmpty
     }
 }

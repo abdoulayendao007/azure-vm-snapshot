@@ -45,6 +45,7 @@
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="Auto"/>
           <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto"/>
@@ -52,9 +53,10 @@
         </Grid.RowDefinitions>
         <TextBlock Grid.Column="0" Text="{{GuiAccount}}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
         <TextBlock Grid.Column="1" x:Name="TxtAccount" Text="{{GuiNotConnected}}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-        <Button Grid.Column="2" x:Name="BtnSignIn" Content="{{GuiSignIn}}" Margin="8,0,0,0"/>
-        <Button Grid.Column="3" x:Name="BtnAccount" Content="{{GuiChangeAccount}}" Margin="8,0,0,0"/>
-        <Expander Grid.Row="1" Grid.ColumnSpan="4" Header="{{GuiSubscriptions}}" Margin="0,8,0,0">
+        <Button Grid.Column="2" x:Name="BtnCancelSignIn" Visibility="Collapsed" FontWeight="SemiBold" Margin="8,0,0,0"/>
+        <Button Grid.Column="3" x:Name="BtnSignIn" Content="{{GuiSignIn}}" Margin="8,0,0,0"/>
+        <Button Grid.Column="4" x:Name="BtnAccount" Content="{{GuiChangeAccount}}" Margin="8,0,0,0"/>
+        <Expander Grid.Row="1" Grid.ColumnSpan="5" Header="{{GuiSubscriptions}}" Margin="0,8,0,0">
           <ListBox x:Name="ListSubscriptions" MaxHeight="110" Margin="0,4,0,0" BorderThickness="0"/>
         </Expander>
       </Grid>

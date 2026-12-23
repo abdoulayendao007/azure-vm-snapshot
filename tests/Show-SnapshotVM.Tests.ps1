@@ -56,6 +56,7 @@ Describe 'Show-SnapshotVM' {
         $documents = Join-Path -Path $TestDrive -ChildPath ('docs-' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $documents | Out-Null
         InModuleScope SnapshotVM { Clear-SnapshotPromptCache }
+        Use-DirectSignIn
 
         Mock -CommandName Get-DocumentsFolder -ModuleName SnapshotVM -MockWith { $documents }.GetNewClosure()
         Mock -CommandName Get-UICulture -ModuleName SnapshotVM -MockWith { [cultureinfo]'en-US' }
@@ -121,6 +122,135 @@ Describe 'Show-SnapshotVM' {
             [string]$state.SignIn | Should -BeExactly 'Visible'
             $state.Log | Should -BeLike '*AADSTS90002*'
             $state.Busy | Should -BeFalse
+        }
+    }
+
+    Context 'sign-in page closed without signing in' {
+        BeforeEach {
+            Mock -CommandName Get-AzContext -ModuleName SnapshotVM -MockWith {
+                if (-not $global:SnapshotTestNoAccount) { [pscustomobject]@{ Name = 'original'; Account = [pscustomobject]@{ Id = 'user@example.invalid' }; Tenant = [pscustomobject]@{ Id = '00000000-0000-0000-0000-000000000009' } } }
+            }
+        }
+        AfterEach {
+            Remove-Variable -Name SnapshotTestNoAccount -Scope Global -ErrorAction SilentlyContinue
+            InModuleScope SnapshotVM { $script:SignInTimeoutSeconds = 120 }
+        }
+
+        It 'Change account stays alive, and Cancel keeps the account, the subscriptions and the selected VM' {
+            Use-EndlessSignIn
+            $state = Invoke-Gui {
+                Connect-GuiSession
+                $script:Gui.Ui.TxtSearch.Text = 'app'
+                Invoke-GuiSearch
+                Select-GuiVm -Row $script:Gui.Ui.GridVms.Items[0]
+                # The timer runs on the thread of the window: it ticks, and clicks Cancel, only if the window is alive
+                $script:Ticks = 0
+                $timer = New-Object -TypeName Windows.Threading.DispatcherTimer
+                $timer.Interval = [timespan]::FromMilliseconds(100)
+                $timer.Add_Tick({
+                        $script:Ticks++
+                        if ($script:Ticks -lt 10) { return }
+                        $this.Stop()
+                        $script:During = [pscustomobject]@{ Cancel = [string]$script:Gui.Ui.BtnCancelSignIn.Visibility; Text = [string]$script:Gui.Ui.BtnCancelSignIn.Content; Account = $script:Gui.Ui.BtnAccount.IsEnabled; Create = $script:Gui.Ui.BtnCreate.IsEnabled }
+                        $script:Gui.Ui.BtnCancelSignIn.RaiseEvent((New-Object -TypeName Windows.RoutedEventArgs -ArgumentList ([Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+                    })
+                $timer.Start()
+                $clock = [Diagnostics.Stopwatch]::StartNew()
+                Connect-GuiSession -Reconnect
+                [pscustomobject]@{
+                    Seconds = $clock.Elapsed.TotalSeconds; During = $script:During; After = [string]$script:Gui.Ui.BtnCancelSignIn.Visibility; Busy = $script:Gui.Busy
+                    Account = $script:Gui.Ui.TxtAccount.Text; SignIn = [string]$script:Gui.Ui.BtnSignIn.Visibility; Session = $script:Gui.Session.AccountId
+                    Subscriptions = $script:Gui.Ui.ListSubscriptions.Items.Count; Vms = $script:Gui.Ui.GridVms.Items.Count; Plan = $script:Gui.Plan.ToCreate
+                    Create = $script:Gui.Ui.BtnCreate.IsEnabled; Log = $script:Gui.Ui.TxtLog.Text
+                }
+            }
+            $state.Seconds | Should -BeLessThan 30
+            $state.During.Cancel | Should -BeExactly 'Visible'
+            $state.During.Text | Should -Match '1[12]\d s'
+            $state.During.Account | Should -BeFalse
+            $state.During.Create | Should -BeFalse
+            $state.After | Should -BeExactly 'Collapsed'
+            $state.Busy | Should -BeFalse
+            $state.Account | Should -BeLike '*user@example.invalid*'
+            $state.SignIn | Should -BeExactly 'Collapsed'
+            $state.Session | Should -BeExactly 'user@example.invalid'
+            $state.Subscriptions | Should -Be 2
+            $state.Vms | Should -Be 1
+            $state.Plan | Should -Be 3
+            $state.Create | Should -BeTrue
+            $state.Log | Should -BeLike '*Sign-in cancelled.*previous connection is kept: user@example.invalid*'
+            # The context goes back to the one in use before, not only the text on screen
+            Should -Invoke Set-AzContext -ModuleName SnapshotVM -ParameterFilter { $Context.Name -eq 'original' }
+        }
+
+        It 'gives up by itself after the time limit, and keeps the account' {
+            Use-EndlessSignIn -TimeoutSeconds 1
+            $state = Invoke-Gui {
+                Connect-GuiSession
+                Connect-GuiSession -Reconnect
+                [pscustomobject]@{ Busy = $script:Gui.Busy; Session = $script:Gui.Session.AccountId; Subscriptions = $script:Gui.Ui.ListSubscriptions.Items.Count; Log = $script:Gui.Ui.TxtLog.Text }
+            }
+            $state.Busy | Should -BeFalse
+            $state.Session | Should -BeExactly 'user@example.invalid'
+            $state.Subscriptions | Should -Be 2
+            $state.Log | Should -BeLike '*No answer*previous connection is kept*'
+        }
+
+        It 'keeps the account when the sign-in is refused' {
+            Mock -CommandName Connect-AzAccount -ModuleName SnapshotVM -MockWith { throw 'AADSTS50058: sign-in failed.' }
+            $state = Invoke-Gui {
+                Connect-GuiSession
+                Connect-GuiSession -Reconnect
+                [pscustomobject]@{ Session = $script:Gui.Session.AccountId; Subscriptions = $script:Gui.Ui.ListSubscriptions.Items.Count; Log = $script:Gui.Ui.TxtLog.Text }
+            }
+            $state.Session | Should -BeExactly 'user@example.invalid'
+            $state.Subscriptions | Should -Be 2
+            $state.Log | Should -BeLike '*AADSTS50058*previous connection is kept*'
+        }
+
+        It 'shows no account when the previous connection cannot be restored' {
+            Mock -CommandName Connect-AzAccount -ModuleName SnapshotVM -MockWith { throw 'AADSTS50058: sign-in failed.' }
+            Mock -CommandName Set-AzContext -ModuleName SnapshotVM -MockWith { throw 'No token' }
+            $state = Invoke-Gui {
+                Connect-GuiSession
+                Connect-GuiSession -Reconnect
+                [pscustomobject]@{ Session = $script:Gui.Session; Subscriptions = $script:Gui.Ui.ListSubscriptions.Items.Count; SignIn = [string]$script:Gui.Ui.BtnSignIn.Visibility }
+            }
+            $state.Session | Should -BeNullOrEmpty
+            $state.Subscriptions | Should -Be 0
+            $state.SignIn | Should -BeExactly 'Visible'
+        }
+
+        It 'at the first start, without any account, gives the window back with the Sign in button' {
+            $global:SnapshotTestNoAccount = $true
+            Use-EndlessSignIn -TimeoutSeconds 1
+            $state = Invoke-Gui {
+                Connect-GuiSession
+                [pscustomobject]@{ Busy = $script:Gui.Busy; SignIn = [string]$script:Gui.Ui.BtnSignIn.Visibility; Enabled = $script:Gui.Ui.BtnSignIn.IsEnabled; Cancel = [string]$script:Gui.Ui.BtnCancelSignIn.Visibility; Log = $script:Gui.Ui.TxtLog.Text }
+            }
+            $state.Busy | Should -BeFalse
+            $state.SignIn | Should -BeExactly 'Visible'
+            $state.Enabled | Should -BeTrue
+            $state.Cancel | Should -BeExactly 'Collapsed'
+            $state.Log | Should -BeLike '*No answer*'
+            $state.Log | Should -Not -BeLike '*previous connection*'
+        }
+
+        It 'closing the window stops the sign-in, without any question' {
+            Use-EndlessSignIn
+            $state = Invoke-Gui {
+                Connect-GuiSession
+                $timer = New-Object -TypeName Windows.Threading.DispatcherTimer
+                $timer.Interval = [timespan]::FromMilliseconds(500)
+                $timer.Add_Tick({ $this.Stop(); $script:Gui.Window.Close() })
+                $timer.Start()
+                $clock = [Diagnostics.Stopwatch]::StartNew()
+                Connect-GuiSession -Reconnect
+                [pscustomobject]@{ Seconds = $clock.Elapsed.TotalSeconds; Closed = $script:Gui.Closed }
+            }
+            $state.Seconds | Should -BeLessThan 30
+            $state.Closed | Should -BeTrue
+            Should -Invoke Show-GuiMessage -ModuleName SnapshotVM -Times 0
         }
     }
 
@@ -393,20 +523,17 @@ Describe 'Show-SnapshotVM' {
             Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 0 -ParameterFilter { $Tag.ContainsKey('Ticket') -or $Tag.ContainsKey('Team') }
         }
 
-        It 'empties the VM list when changing account fails, and loads no VM without a session' {
+        It 'loads no VM without a session' {
             $state = Invoke-Gui {
                 Connect-GuiSession
                 $script:Gui.Ui.TxtSearch.Text = 'app'
                 Invoke-GuiSearch
                 $row = $script:Gui.Ui.GridVms.Items[0]
-                Mock -CommandName Connect-AzAccount -MockWith { throw 'User canceled authentication.' }
-                Connect-GuiSession -Reconnect
+                $script:Gui.Session = $null
                 Select-GuiVm -Row $row
-                [pscustomobject]@{ Count = $script:Gui.Ui.GridVms.Items.Count; Plan = $script:Gui.Plan; Session = $script:Gui.Session }
+                $script:Gui.Plan
             }
-            $state.Count | Should -Be 0
-            $state.Plan | Should -BeNullOrEmpty
-            $state.Session | Should -BeNullOrEmpty
+            $state | Should -BeNullOrEmpty
             Should -Invoke Get-AzVM -ModuleName SnapshotVM -Times 0
         }
     }
