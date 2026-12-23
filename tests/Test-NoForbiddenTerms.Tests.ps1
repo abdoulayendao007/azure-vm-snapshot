@@ -157,9 +157,9 @@ Describe 'Test-NoForbiddenTerms' {
 
     It 'finds its repository by default when started with -File by <Exe>' -ForEach @(
         @{ Exe = 'powershell.exe' }
-        @{ Exe = "$env:LOCALAPPDATA\Microsoft\WindowsApps\pwsh.exe" }
+        @{ Exe = 'pwsh.exe' }
     ) {
-        if (-not (Test-Path -LiteralPath $Exe) -and -not (Get-Command -Name $Exe -ErrorAction SilentlyContinue)) { Set-ItResult -Skipped -Because "$Exe is not installed" }
+        if (-not (Get-Command -Name $Exe -ErrorAction SilentlyContinue)) { Set-ItResult -Skipped -Because "$Exe is not installed" }
         $root = New-TestRepo
         New-Item -ItemType Directory -Path (Join-Path $root 'tools') | Out-Null
         Copy-Item -LiteralPath $script:Checker -Destination (Join-Path $root 'tools\Test-NoForbiddenTerms.ps1')
