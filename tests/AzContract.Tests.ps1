@@ -86,6 +86,8 @@ Describe 'Contract with the real Az modules' {
         $manifest = Import-PowerShellDataFile -Path (Join-Path -Path (Get-RepoRoot) -ChildPath 'src\SnapshotVM\SnapshotVM.psd1')
         foreach ($module in $manifest.RequiredModules) {
             [version]$script:Report.Versions[$module.ModuleName] | Should -BeGreaterOrEqual ([version]$module.ModuleVersion) -Because $module.ModuleName
+            # Set by tools\Invoke-Tests.ps1 -RequireMinimumAz: a newer version would prove nothing about the minimums
+            if ($env:SNAPSHOTVM_TEST_MINIMUM_AZ) { $script:Report.Versions[$module.ModuleName] | Should -BeExactly $module.ModuleVersion }
         }
     }
 
