@@ -4,6 +4,7 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  workflow_call:  # also run by release.yml before publishing
 
 permissions:
   contents: read

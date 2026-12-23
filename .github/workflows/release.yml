@@ -1,0 +1,52 @@
+name: Release
+
+# Publishing a GitHub release publishes the module to the PowerShell Gallery.
+# Started by hand, the workflow only rehearses: no secret, nothing published. See docs/RELEASING.md.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    # The whole CI again, on the exact commit to publish
+    uses: ./.github/workflows/ci.yml
+
+  rehearsal:
+    name: Rehearsal (nothing is published)
+    if: github.event_name == 'workflow_dispatch'
+    needs: ci
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the Az modules
+        shell: pwsh
+        run: ./tools/Install-CIDependencies.ps1 -Az Latest
+
+      - name: Check, then Publish-Module -WhatIf
+        shell: pwsh
+        run: ./tools/Publish-SnapshotVM.ps1 -Rehearsal
+
+  publish:
+    name: Publish to the PowerShell Gallery
+    if: github.event_name == 'release'
+    needs: ci
+    runs-on: windows-latest
+    environment: psgallery
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the Az modules
+        shell: pwsh
+        run: ./tools/Install-CIDependencies.ps1 -Az Latest
+
+      - name: Check, then publish
+        shell: pwsh
+        env:
+          PSGALLERY_API_KEY: ${{ secrets.PSGALLERY_API_KEY }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: ./tools/Publish-SnapshotVM.ps1 -Tag $env:RELEASE_TAG
