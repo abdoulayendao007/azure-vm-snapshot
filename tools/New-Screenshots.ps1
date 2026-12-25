@@ -18,10 +18,12 @@
 [CmdletBinding()]
 param(
     [ValidateSet('en', 'fr')][string[]]$Language = @('en', 'fr'),
-    [string]$OutputPath = (Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'docs\images')
+    [string]$OutputPath
 )
 
 $ErrorActionPreference = 'Stop'
+# Not a parameter default: Windows PowerShell 5.1 leaves $PSScriptRoot empty there with powershell.exe -File
+if (-not $OutputPath) { $OutputPath = Join-Path -Path (Split-Path -Path $PSScriptRoot -Parent) -ChildPath 'docs\images' }
 $scenes = Join-Path -Path $PSScriptRoot -ChildPath 'Screenshots'
 $null = New-Item -ItemType Directory -Path $OutputPath -Force
 $OutputPath = (Resolve-Path -LiteralPath $OutputPath).Path

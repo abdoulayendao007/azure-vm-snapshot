@@ -77,4 +77,12 @@ Describe 'The example launcher of the window' {
         $text | Should -Not -Match "'%~dp0'"
         $text | Should -Match '(?m)^setlocal\r?$'
     }
+
+    It 'no script reads PSScriptRoot in the default value of a parameter: it is empty there with powershell.exe -File' {
+        $found = foreach ($file in (Get-ChildItem -LiteralPath (Join-Path -Path (Get-RepoRoot) -ChildPath 'tools') -Filter '*.ps1' -File -Recurse)) {
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$null)
+            if ($ast.ParamBlock -and $ast.ParamBlock.Extent.Text -match '\$PSScriptRoot') { $file.Name }
+        }
+        @($found) | Should -BeNullOrEmpty
+    }
 }

@@ -22,10 +22,12 @@
 param(
     [string]$Tag,
     [switch]$Rehearsal,
-    [string]$RepositoryRoot = (Split-Path -Path $PSScriptRoot -Parent)
+    [string]$RepositoryRoot
 )
 
 $ErrorActionPreference = 'Stop'
+# Not a parameter default: Windows PowerShell 5.1 leaves $PSScriptRoot empty there with powershell.exe -File
+if (-not $RepositoryRoot) { $RepositoryRoot = Split-Path -Path $PSScriptRoot -Parent }
 $moduleFolder = Join-Path -Path $RepositoryRoot -ChildPath 'src\SnapshotVM'
 $manifestPath = Join-Path -Path $moduleFolder -ChildPath 'SnapshotVM.psd1'
 
