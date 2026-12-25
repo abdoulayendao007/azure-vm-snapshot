@@ -321,7 +321,8 @@ The `.cmd` file is not signed. Read it: it only opens `Show-SnapshotVM`.
 Allow them for your account with `Set-ExecutionPolicy RemoteSigned -Scope CurrentUser`. If your organization sets the policy, ask it.
 
 **The window does not respond.**
-A message or the sign-in page may be hidden behind it: try Alt+Tab. If it happens again, run `Show-SnapshotVM -Verbose` and
+Version 1.0.0 freezes when the sign-in page is closed without signing in: update with `Update-Module SnapshotVM`. Otherwise,
+a message may be hidden behind it: try Alt+Tab. If it happens again, run `Show-SnapshotVM -Verbose` and
 open an issue with the last lines, without your account, names or IDs.
 
 ## Development

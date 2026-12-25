@@ -33,6 +33,27 @@ function Assert-StrictTagTable {
     $null = [StrictTagCheck]::Check($Tag)
 }
 
+function Use-DirectSignIn {
+    # The real sign-in runs in another runspace, where the mocks do not exist: this one calls the mocked
+    # Connect-AzAccount at once, and gives its error back the way the real one does. Call it in BeforeEach.
+    Mock -CommandName Start-AzSignIn -ModuleName SnapshotVM -MockWith {
+        $module = Get-Module -Name SnapshotVM
+        $failure = ''
+        try { & $module { param($Values) $null = Connect-AzAccount @Values -WhatIf:$false -Confirm:$false } $Parameters }
+        catch { $failure = [string]$_.Exception.Message }
+        & $module { param($Text) Start-BackgroundTask -Script { param($Value) $Value } -ArgumentList $Text } $failure
+    }
+}
+
+function Use-EndlessSignIn {
+    # The sign-in page was closed: the browser never answers, and Connect-AzAccount waits forever
+    param([int]$TimeoutSeconds = 120)
+    Mock -CommandName Start-AzSignIn -ModuleName SnapshotVM -MockWith {
+        & (Get-Module -Name SnapshotVM) { Start-BackgroundTask -Script { Start-Sleep -Seconds 600 } }
+    }
+    & (Get-Module -Name SnapshotVM) { param($Seconds) $script:SignInTimeoutSeconds = $Seconds } $TimeoutSeconds
+}
+
 function Get-RepoFile {
     # Tracked files plus untracked files that are not ignored: what a commit could contain
     $root = Get-RepoRoot

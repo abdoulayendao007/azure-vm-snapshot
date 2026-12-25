@@ -1,6 +1,6 @@
 ﻿@{
     RootModule           = 'SnapshotVM.psm1'
-    ModuleVersion        = '1.0.0'
+    ModuleVersion        = '1.0.1'
 
     # Never change the GUID: the PowerShell Gallery identifies the module by its name and GUID
     GUID                 = 'cd8ae62f-96a6-4784-b4d5-ccc3a0f2e13a'
@@ -32,7 +32,7 @@
             Tags         = @('Azure', 'AzureVM', 'Snapshot', 'ManagedDisk', 'Disk', 'Compute', 'VM', 'ResourceGraph', 'WPF', 'GUI', 'Windows', 'PSEdition_Desktop', 'PSEdition_Core')
             ProjectUri   = 'https://github.com/abdoulayendao007/azure-vm-snapshot'
             LicenseUri   = 'https://github.com/abdoulayendao007/azure-vm-snapshot/blob/main/LICENSE'
-            ReleaseNotes = 'First public release: console (Invoke-SnapshotVM) and window (Show-SnapshotVM), English and French. Full history: https://github.com/abdoulayendao007/azure-vm-snapshot/blob/main/CHANGELOG.md'
+            ReleaseNotes = 'Fixes the window and the console waiting forever when the sign-in page is closed, and the results lost when the report cannot be written. Full history: https://github.com/abdoulayendao007/azure-vm-snapshot/blob/main/CHANGELOG.md'
         }
     }
 }

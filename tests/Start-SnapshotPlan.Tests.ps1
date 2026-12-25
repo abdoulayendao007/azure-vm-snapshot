@@ -71,6 +71,16 @@ Describe 'Start-SnapshotPlan' {
         $start.Launched.Count | Should -Be 0
     }
 
+    It 'reports a disk refused by ShouldProcess as Skipped, and still creates the others' {
+        $start = Invoke-TestStart -Items @((New-TestItem -Name 'data0' -SnapshotName 'Snapshot-data0'), (New-TestItem -Name 'data1' -SnapshotName 'Snapshot-data1')) -ShouldProcess { param($Target, $Action) $Target -notlike 'Snapshot-data0*' }
+        $start.Launched.Count | Should -Be 1
+        $start.Launched[0].SnapshotName | Should -BeExactly 'Snapshot-data1'
+        $start.Results.Count | Should -Be 1
+        $start.Results[0].Status | Should -BeExactly 'Skipped'
+        $start.Results[0].DiskName | Should -BeExactly 'data0'
+        $start.Results[0].Message | Should -BeExactly 'Refused at the confirmation: not created.'
+    }
+
     It 'reports a launch failure as Failed' {
         Mock -CommandName New-AzSnapshot -ModuleName SnapshotVM -MockWith { throw 'Quota reached' }
         $start = Invoke-TestStart -Items @(New-TestItem -Name 'data0' -SnapshotName 'Snapshot-data0')

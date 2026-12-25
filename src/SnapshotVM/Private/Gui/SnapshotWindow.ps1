@@ -16,7 +16,7 @@
     Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
     $window = [Windows.Markup.XamlReader]::Parse((Get-SnapshotXaml -Name 'MainWindow'))
     $ui = @{}
-    foreach ($name in 'TxtAccount', 'BtnSignIn', 'BtnAccount', 'ListSubscriptions', 'TxtSearch', 'BtnSearch', 'TxtResultCount', 'GridVms',
+    foreach ($name in 'TxtAccount', 'BtnCancelSignIn', 'BtnSignIn', 'BtnAccount', 'ListSubscriptions', 'TxtSearch', 'BtnSearch', 'TxtResultCount', 'GridVms',
         'TxtVmTitle', 'TxtVmInfo', 'ListDisks', 'PanelTags', 'PanelTagRows', 'TxtHint', 'BtnCreate', 'TxtCreate', 'GridResults', 'TxtLog', 'TxtStatus') {
         $ui[$name] = $window.FindName($name)
     }
@@ -27,10 +27,12 @@
         Window = $window; Ui = $ui; Config = $Config; TenantId = $TenantId; Session = $null
         Row = $null; Plan = $null; Fields = @(); Boxes = @{}; Prompt = @{}; Removed = @(); Date = Get-Date
         Cleared = @(); Launched = @(); Results = @(); Timer = $null; Busy = $false; Depth = 0
+        SigningIn = $false; SignInCancelled = $false; Closed = $false
     }
 
     $ui.BtnSignIn.Add_Click({ Invoke-GuiSafe { Connect-GuiSession } })
     $ui.BtnAccount.Add_Click({ Invoke-GuiSafe { Connect-GuiSession -Reconnect } })
+    $ui.BtnCancelSignIn.Add_Click({ $script:Gui.SignInCancelled = $true })
     $ui.BtnSearch.Add_Click({ Invoke-GuiSafe { Invoke-GuiSearch } })
     # Enter searches only from the search box: in a tag field it must not reload the list and lose the VM
     $ui.TxtSearch.Add_KeyDown({ if (Invoke-GuiSearchKey -Key $args[1].Key) { $args[1].Handled = $true } })
@@ -43,6 +45,7 @@
     $ui.BtnCreate.Add_Click({ Invoke-GuiSafe { Start-GuiSnapshot } })
     $window.Add_Closing({ if (-not (Test-GuiCanClose)) { $args[1].Cancel = $true } })
     $window.Add_Closed({
+            $script:Gui.Closed = $true
             if ($script:Gui.Timer) { $script:Gui.Timer.Stop() }
             Restore-GuiContext
         })
@@ -147,10 +150,53 @@ function Update-GuiSearchState {
     $ui.TxtResultCount.Text = $(if ($text -and -not $valid) { Get-SnapshotMessage 'GuiSearchRule' } else { '' })
 }
 
+function Wait-GuiEvent {
+    # Lets the window live for a moment (drawing, clicks, closing) while something runs in the background
+    $frame = New-Object -TypeName Windows.Threading.DispatcherFrame
+    $timer = New-Object -TypeName Windows.Threading.DispatcherTimer
+    $timer.Interval = [timespan]::FromMilliseconds(100)
+    $timer.Tag = $frame
+    $timer.Add_Tick({ $this.Stop(); $this.Tag.Continue = $false })
+    $timer.Start()
+    [Windows.Threading.Dispatcher]::PushFrame($frame)
+}
+
+function Wait-GuiSignIn {
+    <#
+    .SYNOPSIS
+        The -OnWait of a sign-in in the window: shows Cancel with the time left. Returns $true once cancelled.
+    #>
+    param([int]$SecondsLeft)
+    $button = $script:Gui.Ui.BtnCancelSignIn
+    $script:Gui.SigningIn = $true
+    $button.Content = Get-SnapshotMessage 'GuiCancelSignIn' $SecondsLeft
+    $button.Visibility = [Windows.Visibility]::Visible
+    # Not the hourglass: there is something to click
+    $script:Gui.Window.Cursor = $null
+    Wait-GuiEvent
+    [bool]$script:Gui.SignInCancelled
+}
+
+function Restore-GuiSession {
+    <#
+    .SYNOPSIS
+        After a sign-in that did not succeed: goes back to the Az context used before, if there was an account.
+        Returns $true when the window can go on with the previous account.
+    #>
+    param($Context)
+    # The window was closed meanwhile: the context of the session comes back, as for any closing
+    if ($script:Gui.Closed) { Restore-GuiContext; return $true }
+    if (-not $script:Gui.Session -or -not $Context) { return $false }
+    try { $null = Set-AzContext -Context $Context -Scope Process -WhatIf:$false -Confirm:$false -ErrorAction Stop }
+    catch { Write-GuiVerbose ('previous context not restored: {0}' -f $_.Exception.Message); return $false }
+    $true
+}
+
 function Connect-GuiSession {
     <#
     .SYNOPSIS
         Signs in (browser, never device code: Az shows that code in a console the window hides) and lists the subscriptions.
+        The window stays alive meanwhile; a sign-in that does not succeed keeps the previous account.
     #>
     param([switch]$Reconnect)
 
@@ -167,10 +213,25 @@ function Connect-GuiSession {
         Update-GuiView
     }
     $choose = { param($Message, $Tenants, $CurrentTenantId) Select-GuiTenant -Message $Message -Tenants $Tenants -CurrentTenantId $CurrentTenantId }
+    $onWait = { param($SecondsLeft) Wait-GuiSignIn -SecondsLeft $SecondsLeft }
     $session = $null
     $failure = $null
-    try { $session = Initialize-AzSession -Interactive -TenantId $script:Gui.TenantId -Reconnect:$Reconnect -ChooseTenant $choose -Notify $notify }
+    $script:Gui.SignInCancelled = $false
+    $context = if ($script:Gui.Session) { Get-AzContext } else { $null }
+    try { $session = Initialize-AzSession -Interactive -TenantId $script:Gui.TenantId -Reconnect:$Reconnect -ChooseTenant $choose -Notify $notify -OnWait $onWait }
     catch { $failure = [string]$_.Exception.Message }
+    finally {
+        $script:Gui.SigningIn = $false
+        $ui.BtnCancelSignIn.Visibility = [Windows.Visibility]::Collapsed
+    }
+
+    if (-not $session -and (Restore-GuiSession -Context $context)) {
+        # The account, its subscriptions, the VMs and the selected VM stay as they were
+        $message = $(if ($failure) { $failure } else { Get-SnapshotMessage 'SignInCancelled' })
+        Write-GuiLog $message
+        Set-GuiBusy -On $false -Text $message
+        return
+    }
 
     if (-not $session) {
         # A refused or cancelled sign-in is not an error of the window: say it and offer to try again
@@ -524,9 +585,17 @@ function Complete-GuiSnapshot {
     }
 
     $report = $null
+    $reportError = $null
     if ($script:Gui.Config.Report.Enabled -and $results.Count -gt 0) {
-        $report = Export-SnapshotReport -Results $script:Gui.Results -VmName $plan.Vm.Name -Config $script:Gui.Config -Date $script:Gui.Date
-        Write-GuiLog (Get-SnapshotMessage 'ReportWritten' $report)
+        # The snapshots exist by now: a report that cannot be written must not hide the results
+        try {
+            $report = Export-SnapshotReport -Results $script:Gui.Results -VmName $plan.Vm.Name -Config $script:Gui.Config -Date $script:Gui.Date
+            Write-GuiLog (Get-SnapshotMessage 'ReportWritten' $report)
+        }
+        catch {
+            $reportError = Get-SnapshotMessage 'ReportFailed' $_.Exception.Message
+            Write-GuiLog $reportError
+        }
     }
     # The names of this run are now taken: the disks on screen show those of the next run
     try {
@@ -542,14 +611,17 @@ function Complete-GuiSnapshot {
     $failed = @($script:Gui.Results | Where-Object { $_.Status -eq 'Failed' }).Count
     $text = if ($failed -gt 0) { Get-SnapshotMessage 'GuiDoneFailed' $ok $failed } else { Get-SnapshotMessage 'GuiDoneOk' $ok $plan.Vm.Name }
     if ($report) { $text = '{0}{1}{1}{2}' -f $text, [Environment]::NewLine, (Get-SnapshotMessage 'ReportWritten' $report) }
-    $null = Show-GuiMessage -Text $text -Icon $(if ($failed -gt 0) { 'Warning' } else { 'Information' })
+    if ($reportError) { $text = '{0}{1}{1}{2}' -f $text, [Environment]::NewLine, $reportError }
+    $null = Show-GuiMessage -Text $text -Icon $(if ($failed -gt 0 -or $reportError) { 'Warning' } else { 'Information' })
 }
 
 function Test-GuiCanClose {
     <#
     .SYNOPSIS
         While snapshots are being created, asks before closing (No by default). They go on in Azure anyway.
+        A sign-in in progress is cancelled, without any question.
     #>
+    if ($script:Gui.SigningIn) { $script:Gui.SignInCancelled = $true }
     if (@($script:Gui.Launched).Count -eq 0) { return $true }
     return [bool](Show-GuiMessage -Text (Get-SnapshotMessage 'GuiCloseWhileRunning') -Icon 'Warning' -YesNo)
 }

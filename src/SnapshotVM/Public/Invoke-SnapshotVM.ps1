@@ -240,7 +240,9 @@
             if ($config.Report.Enabled -and -not $NoReport -and $results.Count -gt 0) {
                 $reportParameters = @{ Results = $results.ToArray(); VmName = $Vm.Name; Config = $config; Date = $now }
                 if ($ReportPath) { $reportParameters.Path = $ReportPath }
-                Write-Host (Get-SnapshotMessage 'ReportWritten' (Export-SnapshotReport @reportParameters))
+                # The snapshots exist by now: a report that cannot be written must not hide the results
+                try { Write-Host (Get-SnapshotMessage 'ReportWritten' (Export-SnapshotReport @reportParameters)) }
+                catch { Write-Warning (Get-SnapshotMessage 'ReportFailed' $_.Exception.Message) }
             }
 
             if (-not $interactive) { $results.ToArray() }

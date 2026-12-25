@@ -24,6 +24,8 @@
         when it is among them. No console read here: the console and the window each give their own.
     .PARAMETER Notify
         Shows a message to the user before a sign-in, for example how to stop it.
+    .PARAMETER OnWait
+        Called during a browser sign-in with the seconds left; returns $true to cancel. See Invoke-AzSignIn.
     .OUTPUTS
         [pscustomobject] AccountId, TenantId, TenantName, Context, Subscriptions ([hashtable] id to name);
         nothing when the user quits in -ChooseTenant.
@@ -36,7 +38,8 @@
         [switch]$Reconnect,
         [switch]$UseDeviceCode,
         [scriptblock]$ChooseTenant,
-        [scriptblock]$Notify
+        [scriptblock]$Notify,
+        [scriptblock]$OnWait
     )
 
     $requiredCommands = [ordered]@{ 'Az.Accounts' = 'Get-AzContext'; 'Az.Compute' = 'New-AzSnapshot'; 'Az.ResourceGraph' = 'Search-AzGraph' }
@@ -47,7 +50,7 @@
 
     # Before any sign-in: Microsoft would refuse a wrong tenant, and the browser page would be left open
     if ($TenantId) { Test-TenantIdFormat -TenantId $TenantId }
-    $signIn = @{ UseDeviceCode = $UseDeviceCode; Notify = $Notify }
+    $signIn = @{ UseDeviceCode = $UseDeviceCode; Notify = $Notify; OnWait = $OnWait }
 
     $context = Get-AzContext
     $connected = $context -and $context.Account
@@ -174,7 +177,34 @@ function Switch-AzTenant {
 function Connect-AzSession {
     # Signs in and returns the new context. The browser by default; a device code only when asked, because a code
     # typed on a page someone else sent is the way device code phishing takes over an account.
-    param([string]$TenantId, [switch]$UseDeviceCode, [scriptblock]$Notify)
+    # A sign-in that fails, is cancelled or gets no answer leaves the previous connection in place.
+    param([string]$TenantId, [switch]$UseDeviceCode, [scriptblock]$Notify, [scriptblock]$OnWait)
+    $previous = Get-AzContext
+    try { Invoke-AzSessionSignIn @PSBoundParameters }
+    catch {
+        $message = [string]$_.Exception.Message
+        if ($previous -and $previous.Account -and (Restore-AzPreviousContext -Context $previous)) {
+            $message = '{0} {1}' -f $message, (Get-SnapshotMessage 'SignInKept' ([string]$previous.Account.Id))
+        }
+        throw $message
+    }
+}
+
+function Restore-AzPreviousContext {
+    # Returns $true when the connection in use is the previous one, changed back if needed
+    param([Parameter(Mandatory = $true)]$Context)
+    try {
+        $current = Get-AzContext
+        $same = $current -and [string]$current.Account.Id -eq [string]$Context.Account.Id -and
+            [string]$current.Tenant.Id -eq [string]$Context.Tenant.Id -and [string]$current.Subscription.Id -eq [string]$Context.Subscription.Id
+        if (-not $same) { $null = Set-AzContext -Context $Context -Scope Process -WhatIf:$false -Confirm:$false -ErrorAction Stop }
+        $true
+    }
+    catch { Write-Verbose $_.Exception.Message; $false }
+}
+
+function Invoke-AzSessionSignIn {
+    param([string]$TenantId, [switch]$UseDeviceCode, [scriptblock]$Notify, [scriptblock]$OnWait)
     Disable-AzLoginPrompt
     $note = if ($UseDeviceCode) { Get-SnapshotMessage 'SignInDeviceCode' } else { Get-SnapshotMessage 'SignInBrowser' }
     if ($Notify) { & $Notify $note } else { Write-Verbose $note }
@@ -188,10 +218,19 @@ function Connect-AzSession {
         $parameters.WarningAction = 'Continue'
         $parameters.InformationAction = 'Continue'
     }
-    try { $null = Connect-AzAccount @parameters -WhatIf:$false -Confirm:$false }
-    catch {
-        $reason = [string]$_.Exception.Message
-        if ($UseDeviceCode -and $reason -match 'AADSTS53003|AADSTS530\d+|Conditional Access') { throw (Get-SnapshotMessage 'SignInBlockedPolicy' $reason) }
+    $reason = ''
+    if ($UseDeviceCode) {
+        # In the console, where Ctrl+C works: the code must be shown here, and Microsoft makes it expire by itself
+        try { $null = Connect-AzAccount @parameters -WhatIf:$false -Confirm:$false }
+        catch { $reason = [string]$_.Exception.Message }
+    }
+    else {
+        $result = Invoke-AzSignIn -Parameters $parameters -OnWait $OnWait
+        if ($result.Outcome -eq 'TimedOut') { throw (Get-SnapshotMessage 'SignInTimedOut' $script:SignInTimeoutSeconds) }
+        if ($result.Outcome -eq 'Cancelled') { throw (Get-SnapshotMessage 'SignInCancelled') }
+        $reason = $result.Failure
+    }
+    if ($reason) {        if ($UseDeviceCode -and $reason -match 'AADSTS53003|AADSTS530\d+|Conditional Access') { throw (Get-SnapshotMessage 'SignInBlockedPolicy' $reason) }
         throw (Get-SnapshotMessage 'SignInFailed' $reason)
     }
 

@@ -44,6 +44,7 @@ Describe 'Invoke-SnapshotVM' {
         $documents = Join-Path -Path $TestDrive -ChildPath ('docs-' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $documents | Out-Null
         InModuleScope SnapshotVM { Clear-SnapshotPromptCache }
+        Use-DirectSignIn
 
         Mock -CommandName Get-DocumentsFolder -ModuleName SnapshotVM -MockWith { $documents }.GetNewClosure()
         Mock -CommandName Get-UICulture -ModuleName SnapshotVM -MockWith { [cultureinfo]'en-US' }
@@ -230,6 +231,23 @@ Describe 'Invoke-SnapshotVM' {
         $files = Get-ReportFile
         $files.Count | Should -Be 1
         @(Import-Csv -Path $files[0].FullName).Count | Should -Be 4
+    }
+
+    It '-Reconnect without any answer from the browser stops, creates nothing and keeps the previous connection' {
+        Mock -CommandName Update-AzConfig -ModuleName SnapshotVM -MockWith { }
+        Use-EndlessSignIn -TimeoutSeconds 1
+        try { { Invoke-SnapshotVM -VmName 'vm-app-prod-01' -Reconnect -NoReport } | Should -Throw -ExpectedMessage 'No answer*previous connection is kept: user@example.invalid*' }
+        finally { InModuleScope SnapshotVM { $script:SignInTimeoutSeconds = 120 } }
+        Should -Invoke New-AzSnapshot -ModuleName SnapshotVM -Times 0
+    }
+
+    It 'still returns the results, with a warning, when the report cannot be written' {
+        # The folder of the report is a file: the real Export-SnapshotReport fails
+        $blocked = Join-Path -Path $TestDrive -ChildPath 'blocked-report'
+        [IO.File]::WriteAllText($blocked, 'x')
+        $results = @(Invoke-SnapshotVM -VmName 'vm-app-prod-01' -ReportPath $blocked -WarningVariable warnings -WarningAction SilentlyContinue)
+        @($results | Where-Object { $_.Status -eq 'OK' }).Count | Should -Be 3
+        @($warnings | Where-Object { "$_" -like 'The report could not be written*' }).Count | Should -Be 1
     }
 
     It 'fails before any creation when the snapshot would have more than 50 tags' {

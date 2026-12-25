@@ -321,7 +321,8 @@ Le fichier `.cmd` n'est pas signé. Lisez-le : il ouvre seulement `Show-Snapshot
 Autorisez-la pour votre compte avec `Set-ExecutionPolicy RemoteSigned -Scope CurrentUser`. Si votre organisation impose la stratégie, adressez-vous à elle.
 
 **La fenêtre ne répond plus.**
-Un message ou la page de connexion est peut-être caché derrière elle : essayez Alt+Tab. Si cela se reproduit, lancez `Show-SnapshotVM -Verbose` et
+La version 1.0.0 se fige quand la page de connexion est fermée sans se connecter : mettez à jour avec `Update-Module SnapshotVM`. Sinon,
+un message est peut-être caché derrière elle : essayez Alt+Tab. Si cela se reproduit, lancez `Show-SnapshotVM -Verbose` et
 ouvrez une issue avec les dernières lignes, sans votre compte, ni noms, ni ID.
 
 ## Développement
