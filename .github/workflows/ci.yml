@@ -14,7 +14,7 @@ jobs:
     name: PSScriptAnalyzer
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install PSScriptAnalyzer
         shell: pwsh
@@ -38,7 +38,7 @@ jobs:
       run:
         shell: ${{ matrix.shell }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Pester and Az
         run: ./tools/Install-CIDependencies.ps1 -Pester -Az ${{ matrix.az }}
@@ -51,7 +51,7 @@ jobs:
 
       - name: Keep the test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pester-${{ matrix.shell }}-az-${{ matrix.az }}
           path: ${{ runner.temp }}/pester-results.xml

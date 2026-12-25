@@ -279,7 +279,7 @@ Deux pièges constatés en lab :
 - **Le nouveau disque n'a aucun tag.** Ni ceux du snapshot, ni ceux du disque d'origine ne sont repris : remettez-les.
 - **La dernière Run Command peut être rejouée.** Si vous avez utilisé Run Command sur la VM après le snapshot, le disque restauré n'a jamais
   vu cette commande : l'agent de la VM la relance au démarrage. En lab, elle a modifié de nouveau le fichier qui venait d'être restauré.
-  Avant de restaurer, lancez une commande sans effet (par exemple `date`), pour que ce soit elle qui soit rejouée.
+  Avant de restaurer, lancez une commande sans effet (par exemple `date`), pour que ce soit elle qui soit rejouée (conseil non testé en lab).
 
 Pour vérifier une restauration de façon fiable, créez un autre disque à partir du snapshot, attachez-le à une autre VM et montez-le en lecture seule
 (`mount -o ro,noload` pour ext4). Affichez l'heure dans vos vérifications, pour distinguer un nouveau résultat d'un ancien.

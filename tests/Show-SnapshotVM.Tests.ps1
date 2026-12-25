@@ -317,6 +317,29 @@ Describe 'Show-SnapshotVM' {
             $state.Prompt | Should -BeExactly 'CHG-1'
         }
 
+        It 'a real click on Keep removes the tag of the VM from the snapshots, a second one brings it back' {
+            $state = Invoke-Gui {
+                Connect-GuiSession
+                $script:Gui.Ui.TxtSearch.Text = 'app'
+                Invoke-GuiSearch
+                Select-GuiVm -Row $script:Gui.Ui.GridVms.Items[0]
+                $box = @($script:Gui.Ui.PanelTagRows.Children | ForEach-Object { $_.Children[0] } | Where-Object { $_.Tag.Name -eq 'Project' })[0]
+                # OnClick is what the mouse calls: it changes the box, then raises Click
+                $click = [Windows.Controls.Primitives.ButtonBase].GetMethod('OnClick', [Reflection.BindingFlags]'Instance, NonPublic')
+                $null = $click.Invoke($box, $null)
+                $removed = @($script:Gui.Removed)
+                $null = $click.Invoke($box, $null)
+                $back = $script:Gui.Removed -notcontains 'Project'
+                $null = $click.Invoke($box, $null)
+                Start-GuiSnapshot
+                [pscustomobject]@{ Enabled = $box.IsEnabled; Removed = $removed; Back = $back }
+            }
+            $state.Enabled | Should -BeTrue
+            $state.Removed | Should -Be @('Project')
+            $state.Back | Should -BeTrue
+            Should -Invoke New-AzSnapshotConfig -ModuleName SnapshotVM -Times 3 -Exactly -ParameterFilter { -not $Tag.ContainsKey('Project') -and $Tag.ContainsKey('CreatedBy') }
+        }
+
         It 'blocks Create for a VM without any disk to snapshot' {
             Mock -CommandName Get-AzVM -ModuleName SnapshotVM -MockWith {
                 [pscustomobject]@{ StorageProfile = [pscustomobject]@{
@@ -429,7 +452,8 @@ Describe 'Show-SnapshotVM' {
                 # A key event needs a source: a small window handle, never shown
                 $source = New-Object -TypeName Windows.Interop.HwndSource -ArgumentList (New-Object -TypeName Windows.Interop.HwndSourceParameters -ArgumentList 'test')
                 try {
-                    $handled = foreach ($key in [Windows.Input.Key]::A, [Windows.Input.Key]::Enter) {
+                    # Not a letter: WPF reads the real keyboard, and Ctrl held down elsewhere would make it Ctrl+A
+                    $handled = foreach ($key in [Windows.Input.Key]::F12, [Windows.Input.Key]::Enter) {
                         $press = New-Object -TypeName Windows.Input.KeyEventArgs -ArgumentList ([Windows.Input.Keyboard]::PrimaryDevice), $source, 0, $key
                         $press.RoutedEvent = [Windows.Input.Keyboard]::KeyDownEvent
                         $script:Gui.Ui.TxtSearch.RaiseEvent($press)
@@ -445,9 +469,9 @@ Describe 'Show-SnapshotVM' {
                 $closedWhileRunning = $script:TestClosed
                 $script:Gui.Launched = @()
                 $script:Gui.Window.Close()
-                [pscustomobject]@{ Letter = $handled[0]; Enter = $handled[1]; Count = $script:Gui.Ui.GridVms.Items.Count; ClosedWhileRunning = $closedWhileRunning; ClosedAfter = $script:TestClosed }
+                [pscustomobject]@{ Other = $handled[0]; Enter = $handled[1]; Count = $script:Gui.Ui.GridVms.Items.Count; ClosedWhileRunning = $closedWhileRunning; ClosedAfter = $script:TestClosed }
             }
-            $state.Letter | Should -BeFalse
+            $state.Other | Should -BeFalse
             $state.Enter | Should -BeTrue
             $state.Count | Should -Be 1
             $state.ClosedWhileRunning | Should -Be 0

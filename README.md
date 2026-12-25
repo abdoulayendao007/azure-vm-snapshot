@@ -279,7 +279,7 @@ Two traps seen in the lab:
 - **The new disk has no tags.** Neither those of the snapshot nor those of the original disk are copied: set them again.
 - **The last Run Command can run again.** If you used Run Command on the VM after the snapshot, the restored disk has never
   seen that command, so the VM agent runs it again at startup. In the lab, it changed again the file that had just been restored.
-  Before you restore, run a harmless command (for example `date`), so that this is the one replayed.
+  Before you restore, run a harmless command (for example `date`), so that this is the one replayed (advice not tested in the lab).
 
 To check a restore reliably, create another disk from the snapshot, attach it to a different VM and mount it read-only
 (`mount -o ro,noload` for ext4). Print the time in your checks, to tell a new result from an old one.

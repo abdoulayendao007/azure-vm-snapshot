@@ -47,6 +47,27 @@ Describe 'Publish-SnapshotVM.ps1' {
         Should -Invoke Publish-Module -Times 0
     }
 
+    It 'finds its repository when Windows PowerShell starts it with -File' {
+        # Windows PowerShell 5.1 leaves $PSScriptRoot empty in the default values of the parameters
+        $repo = New-ReleaseRepo
+        $copy = Join-Path -Path $repo -ChildPath 'tools\Publish-SnapshotVM.ps1'
+        New-Item -ItemType Directory -Path (Split-Path -Path $copy -Parent) | Out-Null
+        Copy-Item -LiteralPath $script:Publisher -Destination $copy
+        $savedPath = $env:PSModulePath
+        try {
+            # Started from PowerShell 7, Windows PowerShell must not inherit its modules
+            if ($PSVersionTable.PSVersion.Major -ge 6) { $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine') }
+            $process = New-Object -TypeName System.Diagnostics.ProcessStartInfo -ArgumentList 'powershell.exe', ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $copy)
+            $process.UseShellExecute = $false; $process.RedirectStandardError = $true; $process.RedirectStandardOutput = $true
+            $running = [Diagnostics.Process]::Start($process)
+            $output = $running.StandardOutput.ReadToEnd() + $running.StandardError.ReadToEnd()
+            $running.WaitForExit()
+        }
+        finally { $env:PSModulePath = $savedPath }
+        # It read the manifest of its own repository, then stopped before anything is sent
+        $output | Should -BeLike '*Manifest valid: SnapshotVM 1.2.3*tag is required*'
+    }
+
     It 'refuses to publish without a tag' {
         { & $script:Publisher -RepositoryRoot (New-ReleaseRepo) } | Should -Throw -ExpectedMessage '*tag is required*'
         Should -Invoke Publish-Module -Times 0

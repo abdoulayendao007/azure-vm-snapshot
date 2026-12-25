@@ -27,6 +27,7 @@
         @{ Case = 'Map on a fixed tag';           Expect = "'Map' only applies";    Content = "@{ Tags = @{ Rules = @( @{ Name = 'Tool'; Source = 'Fixed'; Value = 'x'; Map = @{ a = 'b' } } ) } }" }
         @{ Case = 'Map that is not a table';      Expect = 'Region.Map';           Content = "@{ Tags = @{ Rules = @( @{ Name = 'Region'; Source = 'Computed'; Value = 'Location'; Map = 'x' } ) } }" }
         @{ Case = 'unknown environment color';    Expect = 'Environment.Colors';   Content = "@{ Environment = @{ Colors = @{ Production = 'Rouge' } } }" }
+        @{ Case = 'environment tag as a number';  Expect = 'Environment.VmTag';      Content = '@{ Environment = @{ VmTag = 5 } }' }
         @{ Case = 'ExcludeVmTags as a number';    Expect = 'Tags.ExcludeVmTags';     Content = '@{ Tags = @{ ExcludeVmTags = 5 } }' }
         @{ Case = 'ExcludeVmTags with a blank';   Expect = 'Tags.ExcludeVmTags';     Content = "@{ Tags = @{ ExcludeVmTags = @('Auto*', ' ') } }" }
     )
